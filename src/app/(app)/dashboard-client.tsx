@@ -1,0 +1,222 @@
+'use client'
+
+import { useState } from 'react'
+import Link from 'next/link'
+import { Plus, Settings } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { CalorieRing } from '@/components/CalorieRing'
+import { MealCard } from '@/components/MealCard'
+import { FoodLogSheet } from '@/components/FoodLogSheet'
+import type { FoodLog } from '@/lib/types'
+import type { MacroProgress } from '@/lib/calc/macros'
+
+const AMBER = 'oklch(0.78 0.15 75)'
+
+interface DashboardClientProps {
+  logs: FoodLog[]
+  remaining: number
+  dailyTarget: number
+  caloriesIn: number
+  caloriesOut: number
+  proteinProgress: MacroProgress
+  carbsProgress: MacroProgress
+  fatProgress: MacroProgress
+  missingFields: string[]
+}
+
+export function DashboardClient({
+  logs,
+  remaining,
+  dailyTarget,
+  caloriesIn,
+  caloriesOut,
+  proteinProgress,
+  carbsProgress,
+  fatProgress,
+  missingFields,
+}: DashboardClientProps) {
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [editLog, setEditLog] = useState<FoodLog | null>(null)
+
+  function openAdd() {
+    setEditLog(null)
+    setSheetOpen(true)
+  }
+
+  function openEdit(log: FoodLog) {
+    setEditLog(log)
+    setSheetOpen(true)
+  }
+
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+  })
+
+  const net = caloriesIn - caloriesOut
+
+  return (
+    <>
+      <div className="max-w-lg mx-auto px-4">
+        {/* Header */}
+        <div className="flex items-center justify-between pt-5 pb-2">
+          <div>
+            <h1 className="font-mono font-bold text-lg leading-none" style={{ color: AMBER }}>
+              CalSnap
+            </h1>
+            <p className="text-xs text-muted-foreground mt-0.5">{today}</p>
+          </div>
+          <Link href="/settings">
+            <Button variant="ghost" size="icon" className="text-muted-foreground">
+              <Settings className="size-5" />
+            </Button>
+          </Link>
+        </div>
+
+        {missingFields.length > 0 ? (
+          /* ── Incomplete profile empty state ── */
+          <div className="flex flex-col items-center justify-center py-10 text-center gap-4">
+            <div className="w-32 h-32 rounded-full border-2 border-dashed border-border/50 flex items-center justify-center">
+              <span className="text-4xl font-mono text-muted-foreground/30">?</span>
+            </div>
+            <div className="space-y-1">
+              <p className="font-medium">Complete your profile to see your daily targets</p>
+              <p className="text-xs text-muted-foreground">
+                Still needed: {missingFields.join(', ')}
+              </p>
+            </div>
+            <Link href="/settings">
+              <Button size="sm">Go to Settings</Button>
+            </Link>
+          </div>
+        ) : (
+          <>
+            {/* Calorie ring */}
+            <div className="flex justify-center my-4">
+              <CalorieRing
+                remaining={remaining}
+                target={dailyTarget}
+                consumed={caloriesIn}
+                size={220}
+              />
+            </div>
+
+            {/* Macro bars */}
+            <div className="space-y-3 mb-5">
+              <MacroBar label="Protein" progress={proteinProgress} color={AMBER} />
+              <MacroBar label="Carbs" progress={carbsProgress} color="oklch(0.6 0.12 230)" />
+              <MacroBar label="Fat" progress={fatProgress} color="oklch(0.65 0.13 55)" />
+            </div>
+          </>
+        )}
+
+        {/* In / Out / Net row */}
+        <div className="grid grid-cols-3 gap-px rounded-xl overflow-hidden border border-border/40 mb-6">
+          <StatCell label="In" value={Math.round(caloriesIn)} />
+          <StatCell label="Out" value={Math.round(caloriesOut)} center />
+          <StatCell
+            label="Net"
+            value={Math.round(net)}
+            accent={dailyTarget > 0 && net < dailyTarget}
+          />
+        </div>
+
+        {/* Today's log */}
+        <div className="mb-28">
+          <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
+            Today&apos;s log
+          </h2>
+          {logs.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <p className="text-muted-foreground text-sm">Nothing logged yet</p>
+              <p className="text-muted-foreground/60 text-xs mt-1">
+                Tap&nbsp;<span className="font-mono">+</span>&nbsp;to add your first entry
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {logs.map((log) => (
+                <MealCard key={log.id} log={log} onEdit={openEdit} />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* FAB */}
+      <button
+        onClick={openAdd}
+        className="fixed bottom-[72px] right-4 z-40 h-14 w-14 rounded-full flex items-center justify-center shadow-xl active:scale-95 transition-transform"
+        style={{ backgroundColor: AMBER }}
+        aria-label="Log food"
+      >
+        <Plus className="size-6" style={{ color: '#111' }} strokeWidth={3} />
+      </button>
+
+      <FoodLogSheet isOpen={sheetOpen} onOpenChange={setSheetOpen} editLog={editLog} />
+    </>
+  )
+}
+
+function MacroBar({
+  label,
+  progress,
+  color,
+}: {
+  label: string
+  progress: MacroProgress
+  color: string
+}) {
+  const isOver = progress.percent >= 100
+  return (
+    <div>
+      <div className="flex justify-between items-baseline mb-1.5">
+        <span className="text-xs text-muted-foreground">{label}</span>
+        <span className="text-xs font-mono">
+          <span className="text-foreground font-medium tabular-nums">
+            {Math.round(progress.current)}g
+          </span>
+          <span className="text-muted-foreground">
+            {' '}/ {Math.round(progress.target)}g
+          </span>
+        </span>
+      </div>
+      <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+        <div
+          className="h-full rounded-full transition-all duration-500"
+          style={{
+            width: `${Math.min(progress.percent, 100)}%`,
+            backgroundColor: isOver ? 'oklch(0.65 0.22 25)' : color,
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+function StatCell({
+  label,
+  value,
+  center,
+  accent,
+}: {
+  label: string
+  value: number
+  center?: boolean
+  accent?: boolean
+}) {
+  return (
+    <div
+      className={`bg-card px-3 py-3 ${center ? 'border-x border-border/40' : ''}`}
+    >
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">{label}</p>
+      <p
+        className="font-mono font-bold text-base tabular-nums leading-none"
+        style={accent ? { color: 'oklch(0.78 0.15 75)' } : undefined}
+      >
+        {value}
+      </p>
+    </div>
+  )
+}

@@ -1,0 +1,56 @@
+import { createClient } from '@/lib/supabase/server'
+import { redirect } from 'next/navigation'
+import { calculateDailyTargets } from '@/lib/calc/tdee'
+import { calculateRemainingCalories, calculateMacroProgress, getDailySummary } from '@/lib/calc/macros'
+import type { Profile, WeightLog } from '@/lib/types'
+import { DashboardClient } from './dashboard-client'
+
+export default async function TodayPage() {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+
+  const [{ data: profile }, summary, { data: weightLogs }] = await Promise.all([
+    supabase.from('profiles').select('*').eq('id', user.id).single(),
+    getDailySummary(supabase, user.id),
+    supabase
+      .from('weight_logs')
+      .select('weight_kg')
+      .eq('user_id', user.id)
+      .order('logged_at', { ascending: false })
+      .limit(1),
+  ])
+
+  const p = profile as Profile | null
+  const latestWeight = (weightLogs as WeightLog[] | null)?.[0]?.weight_kg ?? null
+
+  const outcome = calculateDailyTargets({
+    sex: p?.sex,
+    birthdate: p?.birthdate,
+    height_cm: p?.height_cm,
+    weight_kg: latestWeight,
+    activity_multiplier: p?.activity_multiplier,
+    weekly_loss_kg: p?.weekly_loss_kg,
+  })
+
+  const dailyTarget = outcome.ok ? outcome.result.target : 0
+  const macroTargets = outcome.ok
+    ? { protein_g: outcome.result.protein_g, fat_g: outcome.result.fat_g, carbs_g: outcome.result.carbs_g }
+    : { protein_g: 0, fat_g: 0, carbs_g: 0 }
+
+  return (
+    <DashboardClient
+      logs={summary.logs}
+      remaining={calculateRemainingCalories(dailyTarget, summary.calories_in)}
+      dailyTarget={dailyTarget}
+      caloriesIn={summary.calories_in}
+      caloriesOut={0}
+      proteinProgress={calculateMacroProgress(summary.protein_g, macroTargets.protein_g)}
+      carbsProgress={calculateMacroProgress(summary.carbs_g, macroTargets.carbs_g)}
+      fatProgress={calculateMacroProgress(summary.fat_g, macroTargets.fat_g)}
+      missingFields={outcome.ok ? [] : outcome.missing}
+    />
+  )
+}
