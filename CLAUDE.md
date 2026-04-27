@@ -428,7 +428,7 @@ Keep the scope tight. A working minimal tracker you actually use beats a feature
 
 ```
 NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 SUPABASE_SERVICE_ROLE_KEY=   # server-side only
 ANTHROPIC_API_KEY=           # server-side only, never expose to client
 ```
