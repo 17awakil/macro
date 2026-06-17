@@ -1,11 +1,12 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -16,6 +17,7 @@ import {
 import { addFoodLog, updateFoodLog, deleteFoodLog } from '@/app/actions/food-log'
 import { toast } from 'sonner'
 import type { FoodLog, MealType } from '@/lib/types'
+import type { ClaudeMealResponse } from '@/lib/anthropic/prompts'
 
 const EMPTY_FORM = {
   description: '',
@@ -26,20 +28,45 @@ const EMPTY_FORM = {
   fat_g: '',
 }
 
+const CONFIDENCE_STYLE: Record<string, string> = {
+  high: 'bg-green-500/20 text-green-400 border-green-500/30',
+  medium: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  low: 'bg-red-500/20 text-red-400 border-red-500/30',
+}
+
 export function FoodLogSheet({
   isOpen,
   onOpenChange,
   editLog,
+  logDate,
 }: {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
   editLog?: FoodLog | null
+  logDate?: string // ISO date "YYYY-MM-DD"; if absent, defaults to today
 }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
+  // AI Text tab state
+  const [textInput, setTextInput] = useState('')
+  const [analyzing, setAnalyzing] = useState(false)
+  const [aiResult, setAiResult] = useState<ClaudeMealResponse | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [aiForm, setAiForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+  const textAreaRef = useRef<HTMLTextAreaElement>(null)
+
   const isEdit = !!editLog
+
+  // Noon UTC on the target date to avoid timezone edge cases
+  function resolveLoggedAt(): string {
+    if (isEdit) return new Date().toISOString() // editing uses now; server ignores this anyway
+    if (!logDate) return new Date().toISOString()
+    const todayStr = new Date().toISOString().slice(0, 10)
+    if (logDate === todayStr) return new Date().toISOString()
+    return `${logDate}T12:00:00.000Z`
+  }
 
   useEffect(() => {
     if (isOpen) {
@@ -55,6 +82,11 @@ export function FoodLogSheet({
       } else {
         setForm(EMPTY_FORM)
       }
+      // Reset AI state on open
+      setTextInput('')
+      setAiResult(null)
+      setAiError(null)
+      setAiForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
     }
   }, [editLog, isOpen])
 
@@ -62,7 +94,12 @@ export function FoodLogSheet({
     setForm((prev) => ({ ...prev, [field]: value }))
   }
 
-  const payload = {
+  function setAi(field: keyof typeof aiForm, value: string) {
+    setAiForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  // Manual tab save
+  const manualPayload = {
     description: form.description.trim(),
     meal_type: (form.meal_type as MealType) || null,
     calories: parseFloat(form.calories) || 0,
@@ -70,26 +107,20 @@ export function FoodLogSheet({
     carbs_g: parseFloat(form.carbs_g) || 0,
     fat_g: parseFloat(form.fat_g) || 0,
   }
+  const canSaveManual = manualPayload.description.length > 0 && manualPayload.calories > 0
 
-  const canSave = payload.description.length > 0 && payload.calories > 0
-
-  async function handleSave() {
-    if (!canSave) return
+  async function handleSaveManual() {
+    if (!canSaveManual) return
     setSaving(true)
     try {
       if (isEdit && editLog) {
-        await updateFoodLog(editLog.id, payload)
+        await updateFoodLog(editLog.id, manualPayload)
         toast.success('Entry updated')
       } else {
-        const log = await addFoodLog(payload)
-        toast.success(`${Math.round(payload.calories)} kcal logged`, {
+        const log = await addFoodLog({ ...manualPayload, source: 'manual', logged_at: resolveLoggedAt() })
+        toast.success(`${Math.round(manualPayload.calories)} kcal logged`, {
           duration: 5000,
-          action: {
-            label: 'Undo',
-            onClick: () => {
-              deleteFoodLog(log.id)
-            },
-          },
+          action: { label: 'Undo', onClick: () => deleteFoodLog(log.id) },
         })
       }
       onOpenChange(false)
@@ -112,6 +143,76 @@ export function FoodLogSheet({
     setDeleting(false)
   }
 
+  async function handleAnalyze() {
+    if (!textInput.trim()) return
+    setAnalyzing(true)
+    setAiResult(null)
+    setAiError(null)
+
+    try {
+      const res = await fetch('/api/analyze-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: textInput.trim() }),
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        setAiError(data.error ?? 'Analysis failed')
+      } else {
+        setAiResult(data as ClaudeMealResponse)
+        setAiForm({
+          calories: String(Math.round(data.total.calories)),
+          protein_g: String(data.total.protein_g),
+          carbs_g: String(data.total.carbs_g),
+          fat_g: String(data.total.fat_g),
+          meal_type: '',
+        })
+      }
+    } catch {
+      setAiError('Network error. Check your connection and try again.')
+    }
+    setAnalyzing(false)
+  }
+
+  async function handleSaveAi() {
+    if (!aiResult) return
+    const payload = {
+      description: textInput.trim(),
+      meal_type: (aiForm.meal_type as MealType) || null,
+      calories: parseFloat(aiForm.calories) || 0,
+      protein_g: parseFloat(aiForm.protein_g) || 0,
+      carbs_g: parseFloat(aiForm.carbs_g) || 0,
+      fat_g: parseFloat(aiForm.fat_g) || 0,
+      fiber_g: aiResult.total.fiber_g,
+      source: 'text' as const,
+      ai_confidence: aiResult.confidence,
+      ai_raw_response: aiResult as unknown as Record<string, unknown>,
+      logged_at: resolveLoggedAt(),
+    }
+    setSaving(true)
+    try {
+      const log = await addFoodLog(payload)
+      toast.success(`${Math.round(payload.calories)} kcal logged`, {
+        duration: 5000,
+        action: { label: 'Undo', onClick: () => deleteFoodLog(log.id) },
+      })
+      onOpenChange(false)
+    } catch (err) {
+      toast.error('Failed to save', { description: String(err) })
+    }
+    setSaving(false)
+  }
+
+  function handleDiscardAi() {
+    setAiResult(null)
+    setAiError(null)
+    setTextInput('')
+    setTimeout(() => textAreaRef.current?.focus(), 50)
+  }
+
+  const defaultTab = isEdit ? 'manual' : 'text'
+
   return (
     <Sheet open={isOpen} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="h-[90svh] rounded-t-2xl flex flex-col px-4 pb-0">
@@ -119,13 +220,15 @@ export function FoodLogSheet({
           <SheetTitle className="text-base">{isEdit ? 'Edit entry' : 'Log food'}</SheetTitle>
         </SheetHeader>
 
-        <Tabs defaultValue="manual" className="flex flex-col flex-1 overflow-hidden mt-3">
+        <Tabs defaultValue={defaultTab} className="flex flex-col flex-1 overflow-hidden mt-3">
           <TabsList className="w-full shrink-0 mb-4">
+            {!isEdit && (
+              <TabsTrigger value="text" className="flex-1">
+                AI Text
+              </TabsTrigger>
+            )}
             <TabsTrigger value="manual" className="flex-1">
               Manual
-            </TabsTrigger>
-            <TabsTrigger value="text" className="flex-1 opacity-40" disabled>
-              AI Text
             </TabsTrigger>
             <TabsTrigger value="photo" className="flex-1 opacity-40" disabled>
               AI Photo
@@ -135,10 +238,202 @@ export function FoodLogSheet({
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent
-            value="manual"
-            className="flex-1 overflow-y-auto space-y-4 pb-8"
-          >
+          {/* AI TEXT TAB */}
+          {!isEdit && (
+            <TabsContent value="text" className="flex-1 overflow-y-auto pb-8">
+              {!aiResult && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="ai-text-input">What did you eat?</Label>
+                    <textarea
+                      ref={textAreaRef}
+                      id="ai-text-input"
+                      className="w-full min-h-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+                      placeholder="e.g. 2 eggs scrambled with toast and butter, a glass of OJ"
+                      value={textInput}
+                      onChange={(e) => setTextInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAnalyze()
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">⌘↵ to analyze</p>
+                  </div>
+
+                  {aiError && (
+                    <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+                      {aiError}
+                      <div className="mt-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setAiError(null)
+                            // Pre-fill manual tab description
+                            set('description', textInput)
+                          }}
+                        >
+                          Enter values manually
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  <Button
+                    className="w-full"
+                    size="lg"
+                    onClick={handleAnalyze}
+                    disabled={analyzing || !textInput.trim()}
+                  >
+                    {analyzing ? (
+                      <span className="flex items-center gap-2">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        Analyzing…
+                      </span>
+                    ) : (
+                      'Analyze'
+                    )}
+                  </Button>
+                </div>
+              )}
+
+              {aiResult && (
+                <div className="space-y-4">
+                  {/* Confidence + notes */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge
+                      variant="outline"
+                      className={CONFIDENCE_STYLE[aiResult.confidence]}
+                    >
+                      {aiResult.confidence} confidence
+                    </Badge>
+                    {aiResult.notes && (
+                      <p className="text-xs text-muted-foreground">{aiResult.notes}</p>
+                    )}
+                  </div>
+
+                  {/* Items list */}
+                  <div className="rounded-md border border-border bg-muted/30 divide-y divide-border text-sm">
+                    {aiResult.items.map((item, i) => (
+                      <div key={i} className="flex justify-between items-center px-3 py-2">
+                        <div>
+                          <p className="font-medium">{item.name}</p>
+                          <p className="text-xs text-muted-foreground">{item.quantity}</p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <p className="font-medium">{item.calories} kcal</p>
+                          <p className="text-xs text-muted-foreground">
+                            P {item.protein_g}g · C {item.carbs_g}g · F {item.fat_g}g
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Editable totals */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      Adjust totals before saving
+                    </p>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="ai-calories">Calories (kcal)</Label>
+                      <Input
+                        id="ai-calories"
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        value={aiForm.calories}
+                        onChange={(e) => setAi('calories', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="ai-protein">Protein (g)</Label>
+                        <Input
+                          id="ai-protein"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={aiForm.protein_g}
+                          onChange={(e) => setAi('protein_g', e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="ai-carbs">Carbs (g)</Label>
+                        <Input
+                          id="ai-carbs"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={aiForm.carbs_g}
+                          onChange={(e) => setAi('carbs_g', e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="ai-fat">Fat (g)</Label>
+                        <Input
+                          id="ai-fat"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={aiForm.fat_g}
+                          onChange={(e) => setAi('fat_g', e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>Meal</Label>
+                      <Select
+                        value={aiForm.meal_type || 'none'}
+                        onValueChange={(v) => setAi('meal_type', v === 'none' ? '' : v)}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">
+                            <span className="text-muted-foreground">No meal type</span>
+                          </SelectItem>
+                          <SelectItem value="breakfast">Breakfast</SelectItem>
+                          <SelectItem value="lunch">Lunch</SelectItem>
+                          <SelectItem value="dinner">Dinner</SelectItem>
+                          <SelectItem value="snack">Snack</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-2">
+                    <Button
+                      className="w-full"
+                      size="lg"
+                      onClick={handleSaveAi}
+                      disabled={saving || !aiForm.calories || parseFloat(aiForm.calories) <= 0}
+                    >
+                      {saving ? 'Saving…' : `Log ${Math.round(parseFloat(aiForm.calories) || 0)} kcal`}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="w-full"
+                      onClick={handleDiscardAi}
+                      disabled={saving}
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+          )}
+
+          {/* MANUAL TAB */}
+          <TabsContent value="manual" className="flex-1 overflow-y-auto space-y-4 pb-8">
             <div className="space-y-2">
               <Label htmlFor="log-description">What did you eat?</Label>
               <Input
@@ -231,8 +526,8 @@ export function FoodLogSheet({
               <Button
                 className="w-full"
                 size="lg"
-                onClick={handleSave}
-                disabled={saving || !canSave}
+                onClick={handleSaveManual}
+                disabled={saving || !canSaveManual}
               >
                 {saving ? 'Saving…' : isEdit ? 'Update entry' : 'Log it'}
               </Button>

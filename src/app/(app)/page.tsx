@@ -5,7 +5,17 @@ import { calculateRemainingCalories, calculateMacroProgress, getDailySummary } f
 import type { Profile, WeightLog } from '@/lib/types'
 import { DashboardClient } from './dashboard-client'
 
-export default async function TodayPage() {
+export default async function TodayPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ date?: string }>
+}) {
+  const { date } = await searchParams
+  const todayStr = new Date().toISOString().slice(0, 10)
+  // Reject future dates or malformed params
+  const selectedDate =
+    date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= todayStr ? date : todayStr
+
   const supabase = await createClient()
   const {
     data: { user },
@@ -14,7 +24,7 @@ export default async function TodayPage() {
 
   const [{ data: profile }, summary, { data: weightLogs }] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', user.id).single(),
-    getDailySummary(supabase, user.id),
+    getDailySummary(supabase, user.id, selectedDate),
     supabase
       .from('weight_logs')
       .select('weight_kg')
@@ -51,6 +61,7 @@ export default async function TodayPage() {
       carbsProgress={calculateMacroProgress(summary.carbs_g, macroTargets.carbs_g)}
       fatProgress={calculateMacroProgress(summary.fat_g, macroTargets.fat_g)}
       missingFields={outcome.ok ? [] : outcome.missing}
+      selectedDate={selectedDate}
     />
   )
 }

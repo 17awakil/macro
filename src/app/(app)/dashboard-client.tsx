@@ -2,11 +2,13 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Plus, Settings } from 'lucide-react'
+import { Settings } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
 import { FoodLogSheet } from '@/components/FoodLogSheet'
+import { DateNav } from '@/components/DateNav'
 import type { FoodLog } from '@/lib/types'
 import type { MacroProgress } from '@/lib/calc/macros'
 
@@ -22,6 +24,7 @@ interface DashboardClientProps {
   carbsProgress: MacroProgress
   fatProgress: MacroProgress
   missingFields: string[]
+  selectedDate: string
 }
 
 export function DashboardClient({
@@ -34,9 +37,13 @@ export function DashboardClient({
   carbsProgress,
   fatProgress,
   missingFields,
+  selectedDate,
 }: DashboardClientProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editLog, setEditLog] = useState<FoodLog | null>(null)
+
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const isToday = selectedDate === todayStr
 
   function openAdd() {
     setEditLog(null)
@@ -48,12 +55,6 @@ export function DashboardClient({
     setSheetOpen(true)
   }
 
-  const today = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  })
-
   const net = caloriesIn - caloriesOut
 
   return (
@@ -61,17 +62,25 @@ export function DashboardClient({
       <div className="max-w-lg mx-auto px-4">
         {/* Header */}
         <div className="flex items-center justify-between pt-5 pb-2">
-          <div>
-            <h1 className="font-mono font-bold text-lg leading-none" style={{ color: AMBER }}>
-              CalSnap
-            </h1>
-            <p className="text-xs text-muted-foreground mt-0.5">{today}</p>
+          <h1 className="font-mono font-bold text-lg leading-none" style={{ color: AMBER }}>
+            CalSnap
+          </h1>
+          <div className="flex items-center gap-1">
+            <Link href="/settings">
+              <Button variant="ghost" size="icon" className="text-muted-foreground h-8 w-8">
+                <Settings className="size-4" />
+              </Button>
+            </Link>
           </div>
-          <Link href="/settings">
-            <Button variant="ghost" size="icon" className="text-muted-foreground">
-              <Settings className="size-5" />
-            </Button>
-          </Link>
+        </div>
+
+        {/* Date nav */}
+        <div
+          className={`flex justify-center mb-3 rounded-xl py-1 ${
+            !isToday ? 'bg-amber-500/8 border border-amber-500/20' : ''
+          }`}
+        >
+          <DateNav selectedDate={selectedDate} />
         </div>
 
         {missingFields.length > 0 ? (
@@ -122,16 +131,16 @@ export function DashboardClient({
           />
         </div>
 
-        {/* Today's log */}
+        {/* Food log for the selected day */}
         <div className="mb-28">
           <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
-            Today&apos;s log
+            {isToday ? "Today's log" : 'Log'}
           </h2>
           {logs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <p className="text-muted-foreground text-sm">Nothing logged yet</p>
               <p className="text-muted-foreground/60 text-xs mt-1">
-                Tap&nbsp;<span className="font-mono">+</span>&nbsp;to add your first entry
+                Tap&nbsp;<span className="font-mono">+</span>&nbsp;to add an entry
               </p>
             </div>
           ) : (
@@ -154,7 +163,12 @@ export function DashboardClient({
         <Plus className="size-6" style={{ color: '#111' }} strokeWidth={3} />
       </button>
 
-      <FoodLogSheet isOpen={sheetOpen} onOpenChange={setSheetOpen} editLog={editLog} />
+      <FoodLogSheet
+        isOpen={sheetOpen}
+        onOpenChange={setSheetOpen}
+        editLog={editLog}
+        logDate={selectedDate}
+      />
     </>
   )
 }
@@ -207,9 +221,7 @@ function StatCell({
   accent?: boolean
 }) {
   return (
-    <div
-      className={`bg-card px-3 py-3 ${center ? 'border-x border-border/40' : ''}`}
-    >
+    <div className={`bg-card px-3 py-3 ${center ? 'border-x border-border/40' : ''}`}>
       <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">{label}</p>
       <p
         className="font-mono font-bold text-base tabular-nums leading-none"

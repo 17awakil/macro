@@ -21,7 +21,8 @@ export function calculateMacroProgress(current: number, target: number): MacroPr
 
 export async function getDailySummary(
   supabase: SupabaseClient,
-  userId: string
+  userId: string,
+  date?: string // ISO date "YYYY-MM-DD", defaults to today UTC
 ): Promise<{
   calories_in: number
   protein_g: number
@@ -29,10 +30,10 @@ export async function getDailySummary(
   fat_g: number
   logs: FoodLog[]
 }> {
-  const todayStart = new Date()
-  todayStart.setHours(0, 0, 0, 0)
-  const tomorrowStart = new Date(todayStart)
-  tomorrowStart.setDate(tomorrowStart.getDate() + 1)
+  const dayStr = date ?? new Date().toISOString().slice(0, 10)
+  const todayStart = new Date(dayStr + 'T00:00:00.000Z')
+  const tomorrowStart = new Date(dayStr + 'T00:00:00.000Z')
+  tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1)
 
   const { data: logs } = await supabase
     .from('food_logs')

@@ -11,6 +11,10 @@ interface FoodLogData {
   carbs_g: number
   fat_g: number
   fiber_g?: number
+  source?: 'manual' | 'text' | 'photo' | 'saved'
+  ai_confidence?: 'high' | 'medium' | 'low'
+  ai_raw_response?: Record<string, unknown>
+  logged_at?: string // ISO timestamp override; defaults to now
 }
 
 export async function addFoodLog(data: FoodLogData) {
@@ -24,8 +28,8 @@ export async function addFoodLog(data: FoodLogData) {
     .from('food_logs')
     .insert({
       user_id: user.id,
-      source: 'manual',
-      logged_at: new Date().toISOString(),
+      source: data.source ?? 'manual',
+      logged_at: data.logged_at ?? new Date().toISOString(),
       description: data.description,
       meal_type: data.meal_type,
       calories: data.calories,
@@ -33,6 +37,8 @@ export async function addFoodLog(data: FoodLogData) {
       carbs_g: data.carbs_g,
       fat_g: data.fat_g,
       fiber_g: data.fiber_g ?? 0,
+      ai_confidence: data.ai_confidence ?? null,
+      ai_raw_response: data.ai_raw_response ?? null,
     })
     .select()
     .single()

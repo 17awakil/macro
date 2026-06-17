@@ -1,0 +1,50 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { anthropic } from '@/lib/anthropic/client'
+import { TEXT_MEAL_SYSTEM_PROMPT, LOG_MEAL_TOOL, type ClaudeMealResponse } from '@/lib/anthropic/prompts'
+
+export async function POST(req: NextRequest) {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  let description: string
+  try {
+    const body = await req.json()
+    description = body.description?.trim()
+    if (!description) {
+      return NextResponse.json({ error: 'description is required' }, { status: 400 })
+    }
+  } catch {
+    return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
+  }
+
+  try {
+    const message = await anthropic.messages.create({
+      model: 'claude-sonnet-4-5',
+      max_tokens: 1024,
+      system: TEXT_MEAL_SYSTEM_PROMPT,
+      tools: [LOG_MEAL_TOOL],
+      tool_choice: { type: 'tool', name: 'log_meal' },
+      messages: [{ role: 'user', content: description }],
+    })
+
+    const toolUse = message.content.find((b) => b.type === 'tool_use')
+    if (!toolUse || toolUse.type !== 'tool_use') {
+      return NextResponse.json({ error: 'No tool response from Claude' }, { status: 502 })
+    }
+
+    return NextResponse.json(toolUse.input as ClaudeMealResponse)
+  } catch (err) {
+    console.error('Claude API error:', err)
+    return NextResponse.json(
+      { error: 'Analysis failed. Please try rephrasing or enter values manually.' },
+      { status: 502 }
+    )
+  }
+}
