@@ -5,6 +5,14 @@ Rules:
 - If the description is too vague to estimate (e.g. "food"), set confidence to "low" and make a best guess.
 - Round calories to nearest 5, macros to nearest 0.5g.`
 
+export const PHOTO_MEAL_SYSTEM_PROMPT = `You are a nutrition analysis assistant. You will receive a photo of food. Identify each visible item and estimate calories and macros.
+
+Rules:
+- Estimate quantities based on plate size, utensils, hands, or other visual references for scale.
+- Account for hidden ingredients you can reasonably infer (oils, butter, dressings, sauces).
+- If the photo is unclear, partially obscured, or not food, set confidence to "low" and explain in notes.
+- Round calories to nearest 5, macros to nearest 0.5g.`
+
 export const LOG_MEAL_TOOL = {
   name: 'log_meal',
   description: 'Return estimated nutrition breakdown for the described meal',

@@ -16,6 +16,7 @@ const AMBER = 'oklch(0.78 0.15 75)'
 
 interface DashboardClientProps {
   logs: FoodLog[]
+  photoUrls: Record<string, string>
   remaining: number
   dailyTarget: number
   caloriesIn: number
@@ -29,6 +30,7 @@ interface DashboardClientProps {
 
 export function DashboardClient({
   logs,
+  photoUrls,
   remaining,
   dailyTarget,
   caloriesIn,
@@ -146,7 +148,12 @@ export function DashboardClient({
           ) : (
             <div className="space-y-2">
               {logs.map((log) => (
-                <MealCard key={log.id} log={log} onEdit={openEdit} />
+                <MealCard
+                  key={log.id}
+                  log={log}
+                  photoUrl={log.photo_url ? photoUrls[log.photo_url] : undefined}
+                  onEdit={openEdit}
+                />
               ))}
             </div>
           )}

@@ -9,7 +9,15 @@ const MEAL_BADGE: Record<string, string> = {
   snack: 'Snack',
 }
 
-export function MealCard({ log, onEdit }: { log: FoodLog; onEdit: (log: FoodLog) => void }) {
+export function MealCard({
+  log,
+  photoUrl,
+  onEdit,
+}: {
+  log: FoodLog
+  photoUrl?: string
+  onEdit: (log: FoodLog) => void
+}) {
   const calories = Math.round(Number(log.calories))
   const protein = Math.round(Number(log.protein_g))
   const carbs = Math.round(Number(log.carbs_g))
@@ -27,6 +35,14 @@ export function MealCard({ log, onEdit }: { log: FoodLog; onEdit: (log: FoodLog)
       className="w-full text-left px-4 py-3 rounded-xl bg-card border border-border/40 hover:border-border/80 active:scale-[0.99] transition-all"
     >
       <div className="flex items-start justify-between gap-3">
+        {photoUrl && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={photoUrl}
+            alt=""
+            className="size-11 rounded-lg object-cover shrink-0 border border-border/40"
+          />
+        )}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
             {log.meal_type && (
