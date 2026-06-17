@@ -50,9 +50,24 @@ export default async function TodayPage({
     ? { protein_g: outcome.result.protein_g, fat_g: outcome.result.fat_g, carbs_g: outcome.result.carbs_g }
     : { protein_g: 0, fat_g: 0, carbs_g: 0 }
 
+  // Sign photo URLs (private bucket) so thumbnails can render on the dashboard
+  const photoPaths = summary.logs
+    .map((l) => l.photo_url)
+    .filter((p): p is string => !!p)
+  const photoUrls: Record<string, string> = {}
+  if (photoPaths.length > 0) {
+    const { data: signed } = await supabase.storage
+      .from('meal-photos')
+      .createSignedUrls(photoPaths, 60 * 60)
+    for (const entry of signed ?? []) {
+      if (entry.signedUrl && entry.path) photoUrls[entry.path] = entry.signedUrl
+    }
+  }
+
   return (
     <DashboardClient
       logs={summary.logs}
+      photoUrls={photoUrls}
       remaining={calculateRemainingCalories(dailyTarget, summary.calories_in)}
       dailyTarget={dailyTarget}
       caloriesIn={summary.calories_in}
