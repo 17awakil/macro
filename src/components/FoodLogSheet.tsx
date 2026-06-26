@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { Camera } from 'lucide-react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -34,6 +35,8 @@ const CONFIDENCE_STYLE: Record<string, string> = {
   low: 'bg-red-500/20 text-red-400 border-red-500/30',
 }
 
+type PhotoResult = ClaudeMealResponse & { photo_url?: string | null }
+
 export function FoodLogSheet({
   isOpen,
   onOpenChange,
@@ -57,11 +60,27 @@ export function FoodLogSheet({
   const [aiForm, setAiForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
 
+  // AI Photo tab state
+  const photoInputRef = useRef<HTMLInputElement>(null)
+  const [photoFile, setPhotoFile] = useState<File | null>(null)
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null)
+  const [photoAnalyzing, setPhotoAnalyzing] = useState(false)
+  const [photoResult, setPhotoResult] = useState<PhotoResult | null>(null)
+  const [photoError, setPhotoError] = useState<string | null>(null)
+  const [photoForm, setPhotoForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+
+  // Revoke object URL when it changes or on unmount
+  useEffect(() => {
+    return () => {
+      if (photoPreview) URL.revokeObjectURL(photoPreview)
+    }
+  }, [photoPreview])
+
   const isEdit = !!editLog
 
   // Noon UTC on the target date to avoid timezone edge cases
   function resolveLoggedAt(): string {
-    if (isEdit) return new Date().toISOString() // editing uses now; server ignores this anyway
+    if (isEdit) return new Date().toISOString()
     if (!logDate) return new Date().toISOString()
     const todayStr = new Date().toISOString().slice(0, 10)
     if (logDate === todayStr) return new Date().toISOString()
@@ -82,11 +101,17 @@ export function FoodLogSheet({
       } else {
         setForm(EMPTY_FORM)
       }
-      // Reset AI state on open
+      // Reset AI text state
       setTextInput('')
       setAiResult(null)
       setAiError(null)
       setAiForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+      // Reset photo state
+      setPhotoFile(null)
+      setPhotoPreview(null)
+      setPhotoResult(null)
+      setPhotoError(null)
+      setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
     }
   }, [editLog, isOpen])
 
@@ -96,6 +121,10 @@ export function FoodLogSheet({
 
   function setAi(field: keyof typeof aiForm, value: string) {
     setAiForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  function setPhotoF(field: keyof typeof photoForm, value: string) {
+    setPhotoForm((prev) => ({ ...prev, [field]: value }))
   }
 
   // Manual tab save
@@ -211,6 +240,92 @@ export function FoodLogSheet({
     setTimeout(() => textAreaRef.current?.focus(), 50)
   }
 
+  // Photo tab handlers
+  function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (photoPreview) URL.revokeObjectURL(photoPreview)
+    setPhotoFile(file)
+    setPhotoPreview(URL.createObjectURL(file))
+    setPhotoResult(null)
+    setPhotoError(null)
+    // Reset the input so the same file can be re-selected
+    e.target.value = ''
+  }
+
+  async function handleAnalyzePhoto() {
+    if (!photoFile) return
+    setPhotoAnalyzing(true)
+    setPhotoError(null)
+
+    try {
+      const formData = new FormData()
+      formData.append('photo', photoFile)
+
+      const res = await fetch('/api/analyze-photo', {
+        method: 'POST',
+        body: formData,
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        setPhotoError(data.error ?? 'Analysis failed')
+      } else {
+        setPhotoResult(data as PhotoResult)
+        setPhotoForm({
+          calories: String(Math.round(data.total.calories)),
+          protein_g: String(data.total.protein_g),
+          carbs_g: String(data.total.carbs_g),
+          fat_g: String(data.total.fat_g),
+          meal_type: '',
+        })
+      }
+    } catch {
+      setPhotoError('Network error. Check your connection and try again.')
+    }
+    setPhotoAnalyzing(false)
+  }
+
+  async function handleSavePhoto() {
+    if (!photoResult) return
+    const description = photoResult.items.map((i) => `${i.quantity} ${i.name}`).join(', ')
+    const payload = {
+      description,
+      meal_type: (photoForm.meal_type as MealType) || null,
+      calories: parseFloat(photoForm.calories) || 0,
+      protein_g: parseFloat(photoForm.protein_g) || 0,
+      carbs_g: parseFloat(photoForm.carbs_g) || 0,
+      fat_g: parseFloat(photoForm.fat_g) || 0,
+      fiber_g: photoResult.total.fiber_g,
+      source: 'photo' as const,
+      ai_confidence: photoResult.confidence,
+      ai_raw_response: photoResult as unknown as Record<string, unknown>,
+      photo_url: photoResult.photo_url ?? null,
+      logged_at: resolveLoggedAt(),
+    }
+    setSaving(true)
+    try {
+      const log = await addFoodLog(payload)
+      toast.success(`${Math.round(payload.calories)} kcal logged`, {
+        duration: 5000,
+        action: { label: 'Undo', onClick: () => deleteFoodLog(log.id) },
+      })
+      onOpenChange(false)
+    } catch (err) {
+      toast.error('Failed to save', { description: String(err) })
+    }
+    setSaving(false)
+  }
+
+  function handleDiscardPhoto() {
+    if (photoPreview) URL.revokeObjectURL(photoPreview)
+    setPhotoFile(null)
+    setPhotoPreview(null)
+    setPhotoResult(null)
+    setPhotoError(null)
+    setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+  }
+
   const defaultTab = isEdit ? 'manual' : 'text'
 
   return (
@@ -227,11 +342,13 @@ export function FoodLogSheet({
                 AI Text
               </TabsTrigger>
             )}
+            {!isEdit && (
+              <TabsTrigger value="photo" className="flex-1">
+                AI Photo
+              </TabsTrigger>
+            )}
             <TabsTrigger value="manual" className="flex-1">
               Manual
-            </TabsTrigger>
-            <TabsTrigger value="photo" className="flex-1 opacity-40" disabled>
-              AI Photo
             </TabsTrigger>
             <TabsTrigger value="saved" className="flex-1 opacity-40" disabled>
               Saved
@@ -268,7 +385,6 @@ export function FoodLogSheet({
                           variant="outline"
                           onClick={() => {
                             setAiError(null)
-                            // Pre-fill manual tab description
                             set('description', textInput)
                           }}
                         >
@@ -298,7 +414,6 @@ export function FoodLogSheet({
 
               {aiResult && (
                 <div className="space-y-4">
-                  {/* Confidence + notes */}
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge
                       variant="outline"
@@ -311,7 +426,6 @@ export function FoodLogSheet({
                     )}
                   </div>
 
-                  {/* Items list */}
                   <div className="rounded-md border border-border bg-muted/30 divide-y divide-border text-sm">
                     {aiResult.items.map((item, i) => (
                       <div key={i} className="flex justify-between items-center px-3 py-2">
@@ -329,7 +443,6 @@ export function FoodLogSheet({
                     ))}
                   </div>
 
-                  {/* Editable totals */}
                   <div className="space-y-3">
                     <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                       Adjust totals before saving
@@ -422,6 +535,244 @@ export function FoodLogSheet({
                       variant="ghost"
                       className="w-full"
                       onClick={handleDiscardAi}
+                      disabled={saving}
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+          )}
+
+          {/* AI PHOTO TAB */}
+          {!isEdit && (
+            <TabsContent value="photo" className="flex-1 overflow-y-auto pb-8">
+              {/* Hidden file input — camera on mobile, file picker on desktop */}
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={handlePhotoSelect}
+              />
+
+              {/* Step 1: No photo selected */}
+              {!photoFile && (
+                <div className="flex flex-col items-center justify-center gap-4 py-12">
+                  <div className="rounded-full bg-muted w-16 h-16 flex items-center justify-center">
+                    <Camera className="w-7 h-7 text-muted-foreground" />
+                  </div>
+                  <div className="text-center space-y-1">
+                    <p className="font-medium">Photo your meal</p>
+                    <p className="text-sm text-muted-foreground">
+                      Claude estimates nutrition from the photo
+                    </p>
+                  </div>
+                  <Button
+                    size="lg"
+                    className="w-full"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    Take photo or choose from library
+                  </Button>
+                </div>
+              )}
+
+              {/* Step 2+3: Photo selected, no result yet */}
+              {photoFile && !photoResult && (
+                <div className="space-y-4">
+                  <div className="relative rounded-lg overflow-hidden aspect-video bg-muted">
+                    {photoPreview && (
+                      <img
+                        src={photoPreview}
+                        alt="Meal photo"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    {photoAnalyzing && (
+                      <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                        <div className="text-center text-white space-y-2">
+                          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white border-t-transparent mx-auto" />
+                          <p className="text-sm font-medium">Analyzing…</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {photoError && (
+                    <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+                      {photoError}
+                    </div>
+                  )}
+
+                  <Button
+                    className="w-full"
+                    size="lg"
+                    onClick={handleAnalyzePhoto}
+                    disabled={photoAnalyzing}
+                  >
+                    {photoAnalyzing ? (
+                      <span className="flex items-center gap-2">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        Analyzing…
+                      </span>
+                    ) : (
+                      'Analyze'
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="w-full"
+                    onClick={handleDiscardPhoto}
+                    disabled={photoAnalyzing}
+                  >
+                    Choose different photo
+                  </Button>
+                </div>
+              )}
+
+              {/* Step 4: Result */}
+              {photoResult && (
+                <div className="space-y-4">
+                  {/* Thumbnail + confidence */}
+                  <div className="flex items-start gap-3">
+                    {photoPreview && (
+                      <div className="rounded-md overflow-hidden w-14 h-14 shrink-0">
+                        <img
+                          src={photoPreview}
+                          alt="Meal"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      <Badge
+                        variant="outline"
+                        className={CONFIDENCE_STYLE[photoResult.confidence]}
+                      >
+                        {photoResult.confidence} confidence
+                      </Badge>
+                      {photoResult.notes && (
+                        <p className="text-xs text-muted-foreground">{photoResult.notes}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Items list */}
+                  <div className="rounded-md border border-border bg-muted/30 divide-y divide-border text-sm">
+                    {photoResult.items.map((item, i) => (
+                      <div key={i} className="flex justify-between items-center px-3 py-2">
+                        <div>
+                          <p className="font-medium">{item.name}</p>
+                          <p className="text-xs text-muted-foreground">{item.quantity}</p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          <p className="font-medium">{item.calories} kcal</p>
+                          <p className="text-xs text-muted-foreground">
+                            P {item.protein_g}g · C {item.carbs_g}g · F {item.fat_g}g
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Editable totals */}
+                  <div className="space-y-3">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                      Adjust totals before saving
+                    </p>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="photo-calories">Calories (kcal)</Label>
+                      <Input
+                        id="photo-calories"
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        value={photoForm.calories}
+                        onChange={(e) => setPhotoF('calories', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="photo-protein">Protein (g)</Label>
+                        <Input
+                          id="photo-protein"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={photoForm.protein_g}
+                          onChange={(e) => setPhotoF('protein_g', e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="photo-carbs">Carbs (g)</Label>
+                        <Input
+                          id="photo-carbs"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={photoForm.carbs_g}
+                          onChange={(e) => setPhotoF('carbs_g', e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="photo-fat">Fat (g)</Label>
+                        <Input
+                          id="photo-fat"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={photoForm.fat_g}
+                          onChange={(e) => setPhotoF('fat_g', e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label>Meal</Label>
+                      <Select
+                        value={photoForm.meal_type || 'none'}
+                        onValueChange={(v) => setPhotoF('meal_type', v === 'none' ? '' : v)}
+                      >
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">
+                            <span className="text-muted-foreground">No meal type</span>
+                          </SelectItem>
+                          <SelectItem value="breakfast">Breakfast</SelectItem>
+                          <SelectItem value="lunch">Lunch</SelectItem>
+                          <SelectItem value="dinner">Dinner</SelectItem>
+                          <SelectItem value="snack">Snack</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-2">
+                    <Button
+                      className="w-full"
+                      size="lg"
+                      onClick={handleSavePhoto}
+                      disabled={saving || !photoForm.calories || parseFloat(photoForm.calories) <= 0}
+                    >
+                      {saving
+                        ? 'Saving…'
+                        : `Log ${Math.round(parseFloat(photoForm.calories) || 0)} kcal`}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="w-full"
+                      onClick={handleDiscardPhoto}
                       disabled={saving}
                     >
                       Discard

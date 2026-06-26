@@ -14,6 +14,7 @@ interface FoodLogData {
   source?: 'manual' | 'text' | 'photo' | 'saved'
   ai_confidence?: 'high' | 'medium' | 'low'
   ai_raw_response?: Record<string, unknown>
+  photo_url?: string | null
   logged_at?: string // ISO timestamp override; defaults to now
 }
 
@@ -39,6 +40,7 @@ export async function addFoodLog(data: FoodLogData) {
       fiber_g: data.fiber_g ?? 0,
       ai_confidence: data.ai_confidence ?? null,
       ai_raw_response: data.ai_raw_response ?? null,
+      photo_url: data.photo_url ?? null,
     })
     .select()
     .single()

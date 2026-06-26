@@ -1,0 +1,96 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
+import { anthropic } from '@/lib/anthropic/client'
+import { PHOTO_MEAL_SYSTEM_PROMPT, LOG_MEAL_TOOL, type ClaudeMealResponse } from '@/lib/anthropic/prompts'
+
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] as const
+type AllowedMediaType = (typeof ALLOWED_TYPES)[number]
+
+export async function POST(req: NextRequest) {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  let file: File
+  try {
+    const formData = await req.formData()
+    const f = formData.get('photo')
+    if (!f || typeof f === 'string') {
+      return NextResponse.json({ error: 'No photo provided' }, { status: 400 })
+    }
+    file = f as File
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
+
+  if (!ALLOWED_TYPES.includes(file.type as AllowedMediaType)) {
+    return NextResponse.json(
+      { error: 'Unsupported file type. Use JPEG, PNG, or WebP.' },
+      { status: 400 }
+    )
+  }
+
+  const bytes = await file.arrayBuffer()
+  const buffer = Buffer.from(bytes)
+
+  // Upload to Supabase Storage (best-effort — analysis proceeds even if this fails)
+  const ext = file.type.split('/')[1] || 'jpg'
+  const storagePath = `${user.id}/${Date.now()}.${ext}`
+  let photo_url: string | null = null
+
+  const { data: uploadData, error: uploadError } = await supabase.storage
+    .from('meal-photos')
+    .upload(storagePath, buffer, { contentType: file.type, upsert: false })
+
+  if (uploadError) {
+    console.error('Storage upload failed:', uploadError.message)
+  } else {
+    photo_url = uploadData.path
+  }
+
+  try {
+    const base64 = buffer.toString('base64')
+
+    const message = await anthropic.messages.create({
+      model: 'claude-sonnet-4-5',
+      max_tokens: 1024,
+      system: PHOTO_MEAL_SYSTEM_PROMPT,
+      tools: [LOG_MEAL_TOOL],
+      tool_choice: { type: 'tool', name: 'log_meal' },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: file.type as AllowedMediaType,
+                data: base64,
+              },
+            },
+            {
+              type: 'text',
+              text: 'Analyze this meal and estimate its nutritional content.',
+            },
+          ],
+        },
+      ],
+    })
+
+    const toolUse = message.content.find((b) => b.type === 'tool_use')
+    if (!toolUse || toolUse.type !== 'tool_use') {
+      return NextResponse.json({ error: 'No tool response from Claude' }, { status: 502 })
+    }
+
+    return NextResponse.json({ ...(toolUse.input as ClaudeMealResponse), photo_url })
+  } catch (err) {
+    console.error('Claude API error:', err)
+    return NextResponse.json(
+      { error: 'Analysis failed. Please try entering values manually.' },
+      { status: 502 }
+    )
+  }
+}
