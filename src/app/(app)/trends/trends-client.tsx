@@ -1,0 +1,585 @@
+'use client'
+
+import { useState, useMemo } from 'react'
+import {
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  ReferenceLine,
+  Cell,
+  LabelList,
+} from 'recharts'
+import { format, parseISO } from 'date-fns'
+
+const AMBER = 'oklch(0.78 0.15 75)'
+const RED = 'oklch(0.65 0.22 25)'
+const BLUE = 'oklch(0.62 0.12 230)'
+const MUTED = 'oklch(0.32 0 0)'
+const GRID = 'oklch(1 0 0 / 6%)'
+const TICK = 'oklch(0.5 0 0)'
+
+const RANGES = [
+  { label: '7D', days: 7 },
+  { label: '30D', days: 30 },
+  { label: '90D', days: 90 },
+]
+
+interface FoodLog {
+  logged_at: string
+  calories: number
+  protein_g: number
+}
+
+interface ActivityLog {
+  logged_at: string
+  calories_burned: number
+}
+
+interface WeightLog {
+  logged_at: string
+  weight_kg: number
+}
+
+interface DayPoint {
+  date: string
+  label: string
+  index: number
+  calories_in: number
+  calories_out: number
+  net: number | null
+  delta: number | null  // dailyTarget - net; positive = deficit (good), negative = surplus (bad)
+  protein_g: number | null
+  weight_kg: number | null
+  trend: number | null
+  hasData: boolean
+}
+
+interface TrendsClientProps {
+  foodLogs: FoodLog[]
+  activityLogs: ActivityLog[]
+  weightLogs: WeightLog[]
+  dailyTarget: number
+  proteinTarget: number
+}
+
+function linearTrend(
+  points: { x: number; y: number }[],
+): ((x: number) => number) | null {
+  const n = points.length
+  if (n < 2) return null
+  const sumX = points.reduce((s, p) => s + p.x, 0)
+  const sumY = points.reduce((s, p) => s + p.y, 0)
+  const sumXY = points.reduce((s, p) => s + p.x * p.y, 0)
+  const sumX2 = points.reduce((s, p) => s + p.x * p.x, 0)
+  const denom = n * sumX2 - sumX * sumX
+  if (denom === 0) return null
+  const slope = (n * sumXY - sumX * sumY) / denom
+  const intercept = (sumY - slope * sumX) / n
+  return (x) => slope * x + intercept
+}
+
+function dateLabel(dateStr: string, days: number): string {
+  const d = parseISO(dateStr)
+  if (days <= 7) return format(d, 'EEE d')
+  return format(d, 'MMM d')
+}
+
+// Tick interval so the X axis never shows more than ~7 labels
+function tickInterval(days: number): number {
+  return Math.max(0, Math.floor(days / 7) - 1)
+}
+
+export function TrendsClient({
+  foodLogs,
+  activityLogs,
+  weightLogs,
+  dailyTarget,
+  proteinTarget,
+}: TrendsClientProps) {
+  const [days, setDays] = useState(30)
+
+  const data = useMemo<DayPoint[]>(() => {
+    const foodByDate = new Map<string, { calories: number; protein_g: number }>()
+    for (const log of foodLogs) {
+      const date = log.logged_at.slice(0, 10)
+      const prev = foodByDate.get(date) ?? { calories: 0, protein_g: 0 }
+      foodByDate.set(date, {
+        calories: prev.calories + Number(log.calories),
+        protein_g: prev.protein_g + Number(log.protein_g),
+      })
+    }
+
+    const activityByDate = new Map<string, number>()
+    for (const log of activityLogs) {
+      activityByDate.set(
+        log.logged_at,
+        (activityByDate.get(log.logged_at) ?? 0) + Number(log.calories_burned),
+      )
+    }
+
+    const weightByDate = new Map<string, number>()
+    for (const log of weightLogs) {
+      weightByDate.set(log.logged_at, Number(log.weight_kg))
+    }
+
+    const today = new Date()
+    const points: Omit<DayPoint, 'trend' | 'delta'>[] = []
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(today)
+      d.setUTCDate(d.getUTCDate() - i)
+      const date = d.toISOString().slice(0, 10)
+      const food = foodByDate.get(date)
+      const out = activityByDate.get(date) ?? 0
+      const weight = weightByDate.get(date) ?? null
+      const hasData = !!food
+      const calories_in = food?.calories ?? 0
+      const net = hasData ? calories_in - out : null
+      points.push({
+        date,
+        label: dateLabel(date, days),
+        index: days - 1 - i,
+        calories_in,
+        calories_out: out,
+        net,
+        protein_g: hasData ? (food?.protein_g ?? 0) : null,
+        weight_kg: weight,
+        hasData,
+      })
+    }
+
+    const weightPoints = points
+      .filter((p) => p.weight_kg !== null)
+      .map((p) => ({ x: p.index, y: p.weight_kg as number }))
+
+    const trendFn = linearTrend(weightPoints)
+
+    return points.map((p) => ({
+      ...p,
+      delta:
+        p.hasData && dailyTarget > 0
+          ? Math.round((p.net ?? 0) - dailyTarget)
+          : null,
+      trend:
+        trendFn !== null && weightPoints.length >= 2
+          ? Math.round(trendFn(p.index) * 10) / 10
+          : null,
+    }))
+  }, [foodLogs, activityLogs, weightLogs, days])
+
+  const stats = useMemo(() => {
+    const logged = data.filter((d) => d.hasData)
+    if (logged.length === 0) return null
+    const avgNet = logged.reduce((s, d) => s + (d.net ?? 0), 0) / logged.length
+    const avgDeficit = dailyTarget > 0 ? dailyTarget - avgNet : 0
+    const projWeeklyLoss = (avgDeficit * 7) / 7700
+
+    let streak = 0
+    for (let i = data.length - 1; i >= 0; i--) {
+      if (data[i].hasData) streak++
+      else break
+    }
+
+    const proteinHits = logged.filter(
+      (d) => proteinTarget > 0 && (d.protein_g ?? 0) >= proteinTarget,
+    ).length
+    const proteinHitRate =
+      proteinTarget > 0 && logged.length > 0
+        ? Math.round((proteinHits / logged.length) * 100)
+        : null
+
+    return {
+      daysLogged: logged.length,
+      avgDeficit: Math.round(avgDeficit),
+      projWeeklyLoss: Math.round(projWeeklyLoss * 100) / 100,
+      streak,
+      proteinHitRate,
+    }
+  }, [data, dailyTarget, proteinTarget])
+
+  const hasCalData = data.some((d) => d.hasData)
+  const hasWeightData = data.some((d) => d.weight_kg !== null)
+
+  return (
+    <div className="max-w-lg mx-auto px-4 pb-28">
+      {/* Header */}
+      <div className="flex items-center justify-between pt-5 pb-4">
+        <h1 className="font-mono font-bold text-lg leading-none" style={{ color: AMBER }}>
+          Trends
+        </h1>
+        <div className="flex gap-1">
+          {RANGES.map((r) => (
+            <button
+              key={r.label}
+              onClick={() => setDays(r.days)}
+              className="px-3 py-1 rounded-full text-xs font-medium transition-colors"
+              style={
+                days === r.days
+                  ? { backgroundColor: AMBER, color: '#111' }
+                  : { color: TICK, border: '1px solid oklch(1 0 0 / 12%)' }
+              }
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Summary stats */}
+      {stats ? (
+        <div className="grid grid-cols-4 gap-px rounded-xl overflow-hidden border border-border/40 mb-6">
+          <StatCell label="Logged" value={`${stats.daysLogged}d`} />
+          <StatCell label="Streak" value={`${stats.streak}d`} center />
+          <StatCell
+            label="Avg deficit"
+            value={`${stats.avgDeficit > 0 ? stats.avgDeficit : 0}`}
+            unit="kcal"
+            center
+            accent={stats.avgDeficit > 0}
+          />
+          <StatCell
+            label="Proj loss"
+            value={stats.projWeeklyLoss > 0 ? `${stats.projWeeklyLoss}` : '—'}
+            unit={stats.projWeeklyLoss > 0 ? 'kg/wk' : ''}
+          />
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed border-border/40 py-6 text-center mb-6">
+          <p className="text-sm text-muted-foreground">No food logged yet in this range</p>
+        </div>
+      )}
+
+      {/* Net Calories chart */}
+      <ChartSection
+        title="Deficit / Surplus"
+        subtitle={dailyTarget > 0 ? `target ${Math.round(dailyTarget)} kcal · amber = deficit, red = surplus` : undefined}
+      >
+        {hasCalData ? (
+          <ResponsiveContainer width="100%" height={200}>
+            <BarChart data={data} margin={{ top: days === 7 ? 16 : 4, right: 4, left: -20, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke={GRID} />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                interval={tickInterval(days)}
+              />
+              <YAxis
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                width={48}
+                tickFormatter={(v: number) => (v > 0 ? `+${v}` : `${v}`)}
+              />
+              {/* Zero line = your calorie target */}
+              <ReferenceLine y={0} stroke="oklch(1 0 0 / 25%)" strokeWidth={1} />
+              <Tooltip
+                content={<DeltaTooltip target={dailyTarget} />}
+                cursor={{ fill: 'oklch(1 0 0 / 4%)' }}
+              />
+              <Bar dataKey="delta" maxBarSize={28} radius={[2, 2, 0, 0]}>
+                {data.map((entry, i) => (
+                  <Cell
+                    key={i}
+                    fill={
+                      !entry.hasData
+                        ? 'transparent'
+                        : (entry.delta ?? 0) <= 0
+                          ? AMBER
+                          : RED
+                    }
+                  />
+                ))}
+                {days === 7 && (
+                  <LabelList content={<DeltaBarLabel />} />
+                )}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        ) : (
+          <EmptyChart />
+        )}
+      </ChartSection>
+
+      {/* Weight chart */}
+      <ChartSection title="Weight">
+        {hasWeightData ? (
+          <ResponsiveContainer width="100%" height={180}>
+            <LineChart data={data} margin={{ top: 4, right: 4, left: -28, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke={GRID} />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                interval={tickInterval(days)}
+              />
+              <YAxis
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                width={52}
+                domain={['auto', 'auto']}
+              />
+              <Tooltip
+                content={<WeightTooltip />}
+                cursor={{ stroke: 'oklch(1 0 0 / 12%)', strokeWidth: 1 }}
+              />
+              <Line
+                dataKey="weight_kg"
+                stroke={BLUE}
+                strokeWidth={2}
+                dot={{ r: 3, fill: BLUE, strokeWidth: 0 }}
+                activeDot={{ r: 4, fill: BLUE }}
+                connectNulls={false}
+              />
+              <Line
+                dataKey="trend"
+                stroke={BLUE}
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+                strokeOpacity={0.45}
+                dot={false}
+                activeDot={false}
+                connectNulls
+              />
+            </LineChart>
+          </ResponsiveContainer>
+        ) : (
+          <EmptyChart message="No weight logged in this range" />
+        )}
+      </ChartSection>
+
+      {/* Protein chart */}
+      <ChartSection title="Protein">
+        {hasCalData ? (
+          <ResponsiveContainer width="100%" height={180}>
+            <BarChart data={data} margin={{ top: 4, right: 4, left: -28, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke={GRID} />
+              <XAxis
+                dataKey="label"
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                interval={tickInterval(days)}
+              />
+              <YAxis
+                tick={{ fill: TICK, fontSize: 10 }}
+                axisLine={false}
+                tickLine={false}
+                width={52}
+              />
+              {proteinTarget > 0 && (
+                <ReferenceLine
+                  y={proteinTarget}
+                  stroke={AMBER}
+                  strokeDasharray="4 4"
+                  strokeOpacity={0.5}
+                  label={{
+                    value: 'target',
+                    position: 'insideTopRight',
+                    fill: AMBER,
+                    fontSize: 9,
+                    opacity: 0.7,
+                  }}
+                />
+              )}
+              <Tooltip
+                content={<ProteinTooltip target={proteinTarget} />}
+                cursor={{ fill: 'oklch(1 0 0 / 4%)' }}
+              />
+              <Bar dataKey="protein_g" maxBarSize={20} radius={[2, 2, 0, 0]}>
+                {data.map((entry, i) => {
+                  const hit = proteinTarget > 0 && (entry.protein_g ?? 0) >= proteinTarget
+                  const noData = !entry.hasData
+                  return (
+                    <Cell
+                      key={i}
+                      fill={noData ? 'transparent' : hit ? AMBER : MUTED}
+                    />
+                  )
+                })}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        ) : (
+          <EmptyChart />
+        )}
+      </ChartSection>
+
+      {/* Protein hit rate summary */}
+      {stats?.proteinHitRate !== null && stats?.proteinHitRate !== undefined && (
+        <div className="rounded-xl border border-border/40 bg-card px-4 py-3 flex items-center justify-between">
+          <span className="text-sm text-muted-foreground">Protein goal hit rate</span>
+          <span
+            className="font-mono font-bold text-lg tabular-nums"
+            style={{ color: (stats.proteinHitRate ?? 0) >= 70 ? AMBER : RED }}
+          >
+            {stats.proteinHitRate}%
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── Sub-components ───────────────────────────────────────────
+
+function ChartSection({
+  title,
+  subtitle,
+  children,
+}: {
+  title: string
+  subtitle?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="mb-6">
+      <div className="mb-3">
+        <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+          {title}
+        </p>
+        {subtitle && (
+          <p className="text-[10px] text-muted-foreground/60 mt-0.5">{subtitle}</p>
+        )}
+      </div>
+      <div className="rounded-xl border border-border/40 bg-card p-3">{children}</div>
+    </div>
+  )
+}
+
+function EmptyChart({ message = 'No data in this range' }: { message?: string }) {
+  return (
+    <div className="h-[180px] flex items-center justify-center">
+      <p className="text-xs text-muted-foreground">{message}</p>
+    </div>
+  )
+}
+
+function StatCell({
+  label,
+  value,
+  unit,
+  center,
+  accent,
+}: {
+  label: string
+  value: string
+  unit?: string
+  center?: boolean
+  accent?: boolean
+}) {
+  return (
+    <div className={`bg-card px-2 py-3 ${center ? 'border-x border-border/40' : ''}`}>
+      <p className="text-[9px] text-muted-foreground uppercase tracking-wider mb-0.5 leading-none">
+        {label}
+      </p>
+      <p
+        className="font-mono font-bold text-sm tabular-nums leading-none"
+        style={accent ? { color: AMBER } : undefined}
+      >
+        {value}
+      </p>
+      {unit && <p className="text-[9px] text-muted-foreground mt-0.5">{unit}</p>}
+    </div>
+  )
+}
+
+// ─── Bar label for 7D delta chart ────────────────────────────
+
+function DeltaBarLabel(props: {
+  x?: number
+  y?: number
+  width?: number
+  height?: number
+  value?: number
+}) {
+  const { x = 0, y = 0, width = 0, height = 0, value } = props
+  if (value === null || value === undefined) return null
+  const isSurplus = value > 0
+  const cx = x + width / 2
+  // surplus (positive): bar goes up, label above
+  // deficit (negative): bar goes down, label below
+  const cy = isSurplus ? y - 5 : y + height + 11
+  return (
+    <text x={cx} y={cy} textAnchor="middle" fontSize={9} fill={isSurplus ? RED : AMBER}>
+      {isSurplus ? `+${value}` : `${value}`}
+    </text>
+  )
+}
+
+// ─── Custom Tooltips ──────────────────────────────────────────
+
+interface TooltipProps {
+  active?: boolean
+  payload?: { value: number | null; dataKey: string }[]
+  label?: string
+}
+
+function DeltaTooltip({ active, payload, label, target }: TooltipProps & { target: number }) {
+  if (!active || !payload?.length) return null
+  const delta = payload.find((p) => p.dataKey === 'delta')?.value
+  if (delta === null || delta === undefined) return null
+  const isSurplus = delta > 0
+  return (
+    <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-lg">
+      <p className="text-muted-foreground mb-1">{label}</p>
+      <p className="font-mono font-bold" style={{ color: isSurplus ? RED : AMBER }}>
+        {isSurplus ? `+${Math.round(delta)}` : Math.round(delta)} kcal
+      </p>
+      <p className="text-muted-foreground mt-0.5">
+        {isSurplus ? 'surplus — over target' : 'deficit — under target'}
+      </p>
+      {target > 0 && (
+        <p className="text-muted-foreground/60 mt-0.5">target {Math.round(target)} kcal</p>
+      )}
+    </div>
+  )
+}
+
+function WeightTooltip({ active, payload, label }: TooltipProps) {
+  if (!active || !payload?.length) return null
+  const weight = payload.find((p) => p.dataKey === 'weight_kg')?.value
+  const trend = payload.find((p) => p.dataKey === 'trend')?.value
+  if (weight === null && trend === null) return null
+  return (
+    <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-lg">
+      <p className="text-muted-foreground mb-1">{label}</p>
+      {weight !== null && weight !== undefined && (
+        <p className="font-mono font-bold" style={{ color: BLUE }}>
+          {weight} kg
+        </p>
+      )}
+      {trend !== null && trend !== undefined && (
+        <p className="text-muted-foreground">trend {trend} kg</p>
+      )}
+    </div>
+  )
+}
+
+function ProteinTooltip({ active, payload, label, target }: TooltipProps & { target: number }) {
+  if (!active || !payload?.length) return null
+  const protein = payload.find((p) => p.dataKey === 'protein_g')?.value
+  if (protein === null || protein === undefined) return null
+  const hit = target > 0 && protein >= target
+  return (
+    <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-lg">
+      <p className="text-muted-foreground mb-1">{label}</p>
+      <p className="font-mono font-bold" style={{ color: hit ? AMBER : TICK }}>
+        {Math.round(protein)}g protein
+      </p>
+      {target > 0 && (
+        <p className="text-muted-foreground mt-0.5">
+          {hit ? `+${Math.round(protein - target)}g over goal` : `${Math.round(target - protein)}g short`}
+        </p>
+      )}
+    </div>
+  )
+}

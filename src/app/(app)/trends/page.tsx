@@ -1,10 +1,73 @@
-export default function TrendsPage() {
+import { createClient } from '@/lib/supabase/server'
+import { redirect } from 'next/navigation'
+import { calculateDailyTargets } from '@/lib/calc/tdee'
+import type { Profile, WeightLog } from '@/lib/types'
+import { TrendsClient } from './trends-client'
+
+export default async function TrendsPage() {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+
+  const cutoff = new Date()
+  cutoff.setUTCDate(cutoff.getUTCDate() - 90)
+  const cutoffDate = cutoff.toISOString().slice(0, 10)
+
+  const [{ data: profile }, { data: weightLogs }, { data: foodRaw }, { data: activityRaw }] =
+    await Promise.all([
+      supabase.from('profiles').select('*').eq('id', user.id).single(),
+      supabase
+        .from('weight_logs')
+        .select('logged_at, weight_kg')
+        .eq('user_id', user.id)
+        .gte('logged_at', cutoffDate)
+        .order('logged_at', { ascending: true }),
+      supabase
+        .from('food_logs')
+        .select('logged_at, calories, protein_g')
+        .eq('user_id', user.id)
+        .gte('logged_at', cutoff.toISOString())
+        .order('logged_at', { ascending: true }),
+      supabase
+        .from('activity_logs')
+        .select('logged_at, calories_burned')
+        .eq('user_id', user.id)
+        .gte('logged_at', cutoffDate)
+        .order('logged_at', { ascending: true }),
+    ])
+
+  const p = profile as Profile | null
+
+  const latestWeight = (weightLogs as WeightLog[] | null)
+    ?.slice()
+    .reverse()
+    .find((w) => w.weight_kg)?.weight_kg ?? null
+
+  const outcome = calculateDailyTargets({
+    sex: p?.sex,
+    birthdate: p?.birthdate,
+    height_cm: p?.height_cm,
+    weight_kg: latestWeight,
+    activity_multiplier: p?.activity_multiplier,
+    weekly_loss_kg: p?.weekly_loss_kg,
+  })
+
+  const dailyTarget = outcome.ok ? outcome.result.target : 0
+  const proteinTarget = outcome.ok ? outcome.result.protein_g : 0
+
   return (
-    <div className="max-w-lg mx-auto px-4 pt-12 text-center">
-      <p className="font-mono text-4xl font-bold mb-3" style={{ color: 'oklch(0.78 0.15 75)' }}>
-        Trends
-      </p>
-      <p className="text-muted-foreground text-sm">Coming in milestone 6</p>
-    </div>
+    <TrendsClient
+      foodLogs={(foodRaw ?? []) as { logged_at: string; calories: number; protein_g: number }[]}
+      activityLogs={
+        (activityRaw ?? []) as { logged_at: string; calories_burned: number }[]
+      }
+      weightLogs={
+        (weightLogs ?? []) as { logged_at: string; weight_kg: number }[]
+      }
+      dailyTarget={dailyTarget}
+      proteinTarget={proteinTarget}
+    />
   )
 }
