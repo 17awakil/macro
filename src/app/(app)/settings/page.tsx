@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
-import type { Profile, WeightLog } from '@/lib/types'
+import type { ActivityPreset, Profile, WeightLog } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 
 export default async function SettingsPage() {
@@ -11,7 +11,7 @@ export default async function SettingsPage() {
   } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile }, { data: weightLogs }] = await Promise.all([
+  const [{ data: profile }, { data: weightLogs }, { data: presets }] = await Promise.all([
     supabase.from('profiles').select('*').eq('id', user.id).single(),
     supabase
       .from('weight_logs')
@@ -19,6 +19,12 @@ export default async function SettingsPage() {
       .eq('user_id', user.id)
       .order('logged_at', { ascending: false })
       .limit(1),
+    supabase
+      .from('activity_presets')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
   ])
 
   const latestWeight = (weightLogs as WeightLog[] | null)?.[0]?.weight_kg ?? null
@@ -44,6 +50,7 @@ export default async function SettingsPage() {
           profile={profile as Profile | null}
           latestWeight={latestWeight ? Number(latestWeight) : null}
           userId={user.id}
+          presets={(presets as ActivityPreset[]) ?? []}
         />
 
         <form action={signOut} className="pt-4">

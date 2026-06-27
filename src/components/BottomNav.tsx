@@ -2,12 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Home, TrendingUp, Scale, Settings } from 'lucide-react'
+import { Home, Flame, TrendingUp, Scale, Settings } from 'lucide-react'
 
 const AMBER = 'oklch(0.78 0.15 75)'
 
 const NAV_ITEMS = [
   { href: '/', label: 'Today', icon: Home },
+  { href: '/activity', label: 'Activity', icon: Flame },
   { href: '/trends', label: 'Trends', icon: TrendingUp },
   { href: '/weight', label: 'Weight', icon: Scale },
   { href: '/settings', label: 'Settings', icon: Settings },

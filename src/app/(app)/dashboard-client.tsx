@@ -2,8 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Settings } from 'lucide-react'
-import { Plus } from 'lucide-react'
+import { Settings, Plus, Flame } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
@@ -106,7 +105,7 @@ export function DashboardClient({
               <CalorieRing
                 remaining={remaining}
                 target={dailyTarget}
-                consumed={caloriesIn}
+                consumed={net}
                 size={220}
               />
             </div>
@@ -152,6 +151,16 @@ export function DashboardClient({
           )}
         </div>
       </div>
+
+      {/* Log activity secondary button */}
+      <Link
+        href={`/activity${selectedDate !== new Date().toISOString().slice(0, 10) ? `?date=${selectedDate}` : ''}`}
+        className="fixed bottom-[72px] right-[76px] z-40 h-10 px-3 rounded-full flex items-center gap-1.5 shadow-lg border border-border/60 bg-card text-muted-foreground text-sm font-medium active:scale-95 transition-transform"
+        aria-label="Log activity"
+      >
+        <Flame className="size-4" />
+        Activity
+      </Link>
 
       {/* FAB */}
       <button

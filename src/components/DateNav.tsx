@@ -29,7 +29,13 @@ function formatLabel(dateStr: string): string {
   return formatted
 }
 
-export function DateNav({ selectedDate }: { selectedDate: string }) {
+export function DateNav({
+  selectedDate,
+  basePath = '/',
+}: {
+  selectedDate: string
+  basePath?: string
+}) {
   const router = useRouter()
   const [calOpen, setCalOpen] = useState(false)
 
@@ -37,10 +43,11 @@ export function DateNav({ selectedDate }: { selectedDate: string }) {
   const isToday = selectedDate === today
 
   function navigate(dateStr: string) {
+    const base = basePath.replace(/\/$/, '')
     if (dateStr === today) {
-      router.push('/')
+      router.push(base || '/')
     } else {
-      router.push(`/?date=${dateStr}`)
+      router.push(`${base || ''}?date=${dateStr}`)
     }
   }
 

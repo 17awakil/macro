@@ -22,19 +22,29 @@ export default async function TodayPage({
   } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile }, summary, { data: weightLogs }] = await Promise.all([
-    supabase.from('profiles').select('*').eq('id', user.id).single(),
-    getDailySummary(supabase, user.id, selectedDate),
-    supabase
-      .from('weight_logs')
-      .select('weight_kg')
-      .eq('user_id', user.id)
-      .order('logged_at', { ascending: false })
-      .limit(1),
-  ])
+  const [{ data: profile }, summary, { data: weightLogs }, { data: activityLogs }] =
+    await Promise.all([
+      supabase.from('profiles').select('*').eq('id', user.id).single(),
+      getDailySummary(supabase, user.id, selectedDate),
+      supabase
+        .from('weight_logs')
+        .select('weight_kg')
+        .eq('user_id', user.id)
+        .order('logged_at', { ascending: false })
+        .limit(1),
+      supabase
+        .from('activity_logs')
+        .select('calories_burned')
+        .eq('user_id', user.id)
+        .eq('logged_at', selectedDate),
+    ])
 
   const p = profile as Profile | null
   const latestWeight = (weightLogs as WeightLog[] | null)?.[0]?.weight_kg ?? null
+  const caloriesOut = ((activityLogs as { calories_burned: number }[] | null) ?? []).reduce(
+    (sum, a) => sum + Number(a.calories_burned),
+    0,
+  )
 
   const outcome = calculateDailyTargets({
     sex: p?.sex,
@@ -53,10 +63,10 @@ export default async function TodayPage({
   return (
     <DashboardClient
       logs={summary.logs}
-      remaining={calculateRemainingCalories(dailyTarget, summary.calories_in)}
+      remaining={calculateRemainingCalories(dailyTarget, summary.calories_in - caloriesOut)}
       dailyTarget={dailyTarget}
       caloriesIn={summary.calories_in}
-      caloriesOut={0}
+      caloriesOut={caloriesOut}
       proteinProgress={calculateMacroProgress(summary.protein_g, macroTargets.protein_g)}
       carbsProgress={calculateMacroProgress(summary.carbs_g, macroTargets.carbs_g)}
       fatProgress={calculateMacroProgress(summary.fat_g, macroTargets.fat_g)}

@@ -1,9 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import { Trash2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
-import type { Profile, Sex, Goal } from '@/lib/types'
+import { MET_VALUES, ACTIVITY_LABELS } from '@/lib/calc/activity'
+import { addActivityPreset, deleteActivityPreset } from '@/app/actions/activity-log'
+import type { ActivityPreset, Profile, Sex, Goal, Intensity } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { toast } from 'sonner'
 
 const ACTIVITY_OPTIONS = [
   { value: '1.2', label: 'Sedentary — desk job, no exercise' },
@@ -55,15 +59,41 @@ function computeCalcs(form: FormState) {
   return outcome.ok ? outcome.result : null
 }
 
+const PRESET_ACTIVITY_OPTIONS = [
+  ...Object.keys(MET_VALUES).map((key) => ({ value: key, label: ACTIVITY_LABELS[key] })),
+  { value: 'steps', label: 'Steps' },
+  { value: 'custom', label: 'Custom (manual calories)' },
+]
+
+const INTENSITY_OPTIONS = [
+  { value: 'low', label: 'Low' },
+  { value: 'moderate', label: 'Moderate' },
+  { value: 'high', label: 'High' },
+  { value: 'very_high', label: 'Very high' },
+]
+
+const EMPTY_PRESET = {
+  label: '',
+  activity_type: 'lifting_heavy',
+  default_duration_min: '60',
+  default_intensity: 'high',
+}
+
 export function SettingsForm({
   profile,
   latestWeight,
   userId,
+  presets: initialPresets,
 }: {
   profile: Profile | null
   latestWeight: number | null
   userId: string
+  presets: ActivityPreset[]
 }) {
+  const [localPresets, setLocalPresets] = useState<ActivityPreset[]>(initialPresets)
+  const [showAddPreset, setShowAddPreset] = useState(false)
+  const [presetForm, setPresetForm] = useState(EMPTY_PRESET)
+  const [addingPreset, setAddingPreset] = useState(false)
   const [form, setForm] = useState<FormState>({
     display_name: profile?.display_name ?? '',
     sex: (profile?.sex as Sex) ?? '',
@@ -80,6 +110,55 @@ export function SettingsForm({
   const [error, setError] = useState<string | null>(null)
 
   const calcs = computeCalcs(form)
+
+  async function handleAddPreset() {
+    if (!presetForm.label.trim()) return
+    setAddingPreset(true)
+    try {
+      await addActivityPreset({
+        label: presetForm.label.trim(),
+        activity_type: presetForm.activity_type,
+        default_duration_min: presetForm.default_duration_min
+          ? parseInt(presetForm.default_duration_min)
+          : null,
+        default_intensity: (presetForm.default_intensity as Intensity) || null,
+        met_value: MET_VALUES[presetForm.activity_type] ?? null,
+      })
+      setShowAddPreset(false)
+      setPresetForm(EMPTY_PRESET)
+      toast.success('Preset added')
+      // Optimistically add to local list for immediate UI feedback
+      setLocalPresets((prev) => [
+        ...prev,
+        {
+          id: Date.now(),
+          user_id: userId,
+          label: presetForm.label.trim(),
+          activity_type: presetForm.activity_type,
+          default_duration_min: presetForm.default_duration_min
+            ? parseInt(presetForm.default_duration_min)
+            : null,
+          default_intensity: (presetForm.default_intensity as Intensity) || null,
+          met_value: MET_VALUES[presetForm.activity_type] ?? null,
+          sort_order: prev.length,
+          created_at: new Date().toISOString(),
+        },
+      ])
+    } catch (err) {
+      toast.error('Failed to add preset', { description: String(err) })
+    }
+    setAddingPreset(false)
+  }
+
+  async function handleDeletePreset(id: number) {
+    try {
+      await deleteActivityPreset(id)
+      setLocalPresets((prev) => prev.filter((p) => p.id !== id))
+      toast.success('Preset removed')
+    } catch (err) {
+      toast.error('Failed to remove preset', { description: String(err) })
+    }
+  }
 
   function update(field: keyof FormState, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }))
@@ -311,6 +390,132 @@ export function SettingsForm({
       <Button type="submit" className="w-full" size="lg" disabled={saving}>
         {saving ? 'Saving…' : saved ? 'Saved ✓' : 'Save settings'}
       </Button>
+
+      {/* Activity presets — separate from the profile form */}
+      <Card className="border-border/50">
+        <CardHeader className="pb-4">
+          <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            Activity presets
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {localPresets.length > 0 && (
+            <div className="space-y-2">
+              {localPresets.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between rounded-lg border border-border/40 bg-muted/30 px-3 py-2.5"
+                >
+                  <div>
+                    <p className="text-sm font-medium">{p.label}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {ACTIVITY_LABELS[p.activity_type] ?? p.activity_type}
+                      {p.default_duration_min ? ` · ${p.default_duration_min} min` : ''}
+                      {p.default_intensity ? ` · ${p.default_intensity.replace('_', ' ')}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePreset(p.id)}
+                    className="text-muted-foreground/50 hover:text-destructive transition-colors p-1"
+                    aria-label="Remove preset"
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showAddPreset ? (
+            <div className="rounded-xl border border-border/50 p-4 space-y-3">
+              <p className="text-sm font-medium">New preset</p>
+              <div className="space-y-2">
+                <Label htmlFor="preset-label">Label</Label>
+                <Input
+                  id="preset-label"
+                  placeholder="e.g. Soccer game"
+                  value={presetForm.label}
+                  onChange={(e) => setPresetForm((p) => ({ ...p, label: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Activity type</Label>
+                <Select
+                  value={presetForm.activity_type}
+                  onValueChange={(v) => setPresetForm((p) => ({ ...p, activity_type: v }))}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {PRESET_ACTIVITY_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label htmlFor="preset-duration">Duration (min)</Label>
+                  <Input
+                    id="preset-duration"
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    step="5"
+                    placeholder="60"
+                    value={presetForm.default_duration_min}
+                    onChange={(e) =>
+                      setPresetForm((p) => ({ ...p, default_duration_min: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Intensity</Label>
+                  <Select
+                    value={presetForm.default_intensity}
+                    onValueChange={(v) => setPresetForm((p) => ({ ...p, default_intensity: v }))}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {INTENSITY_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleAddPreset}
+                  disabled={addingPreset || !presetForm.label.trim()}
+                >
+                  {addingPreset ? 'Adding…' : 'Add preset'}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => { setShowAddPreset(false); setPresetForm(EMPTY_PRESET) }}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => setShowAddPreset(true)}
+            >
+              + Add preset
+            </Button>
+          )}
+        </CardContent>
+      </Card>
     </form>
   )
 }
