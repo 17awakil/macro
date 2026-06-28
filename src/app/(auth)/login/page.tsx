@@ -123,10 +123,10 @@ export default function LoginPage() {
             className="text-5xl font-mono font-bold tracking-tight"
             style={{ color: AMBER }}
           >
-            CalSnap
+            Macro
           </h1>
           <p className="text-muted-foreground mt-2 text-sm tracking-wide uppercase">
-            Personal calorie tracker
+            Personal macro tracker
           </p>
         </div>
 

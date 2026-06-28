@@ -22,13 +22,13 @@ export const viewport: Viewport = {
 }
 
 export const metadata: Metadata = {
-  title: 'CalSnap',
+  title: 'Macro',
   description: 'Personal calorie & activity tracker',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'CalSnap',
+    title: 'Macro',
   },
 };
 

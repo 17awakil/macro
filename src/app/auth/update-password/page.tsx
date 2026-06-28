@@ -48,7 +48,7 @@ export default function UpdatePasswordPage() {
       <div className="w-full max-w-sm space-y-8">
         <div className="text-center">
           <h1 className="text-5xl font-mono font-bold tracking-tight" style={{ color: AMBER }}>
-            CalSnap
+            Macro
           </h1>
         </div>
 

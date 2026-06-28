@@ -27,7 +27,7 @@ export default function AppIcon() {
             lineHeight: 1,
           }}
         >
-          CS
+          M
         </div>
       </div>
     ),

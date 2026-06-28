@@ -27,7 +27,7 @@ export default function AppleIcon() {
             lineHeight: 1,
           }}
         >
-          CS
+          M
         </div>
       </div>
     ),

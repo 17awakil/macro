@@ -62,7 +62,7 @@ export function DashboardClient({
         {/* Header */}
         <div className="flex items-center justify-between pt-5 pb-2">
           <h1 className="font-mono font-bold text-lg leading-none" style={{ color: AMBER }}>
-            CalSnap
+            Macro
           </h1>
           <div className="flex items-center gap-1">
             <Link href="/settings">

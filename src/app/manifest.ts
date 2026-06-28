@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'CalSnap',
-    short_name: 'CalSnap',
+    name: 'Macro',
+    short_name: 'Macro',
     description: 'Personal calorie & activity tracker',
     start_url: '/',
     display: 'standalone',
