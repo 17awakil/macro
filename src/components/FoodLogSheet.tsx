@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { Camera } from 'lucide-react'
+import { Camera, Mic, MicOff } from 'lucide-react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
@@ -59,6 +59,9 @@ export function FoodLogSheet({
   const [aiError, setAiError] = useState<string | null>(null)
   const [aiForm, setAiForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
+  const [isRecording, setIsRecording] = useState(false)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recognitionRef = useRef<any>(null)
 
   // AI Photo tab state
   const photoInputRef = useRef<HTMLInputElement>(null)
@@ -75,6 +78,65 @@ export function FoodLogSheet({
       if (photoPreview) URL.revokeObjectURL(photoPreview)
     }
   }, [photoPreview])
+
+  // Stop recording when sheet closes
+  useEffect(() => {
+    if (!isOpen && isRecording) {
+      recognitionRef.current?.stop()
+      setIsRecording(false)
+    }
+  }, [isOpen, isRecording])
+
+  function toggleDictation() {
+    if (isRecording) {
+      recognitionRef.current?.stop()
+      setIsRecording(false)
+      return
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SpeechRecognitionAPI = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognitionAPI) {
+      toast.error('Voice dictation is not supported on this browser')
+      return
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recognition: any = new SpeechRecognitionAPI()
+    recognition.lang = navigator.language || 'en-US'
+    recognition.continuous = true
+    recognition.interimResults = false
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onresult = (event: any) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const transcript = Array.from(event.results as any[])
+        .slice(event.resultIndex)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .filter((r: any) => r.isFinal)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .map((r: any) => r[0].transcript)
+        .join(' ')
+        .trim()
+      if (transcript) {
+        setTextInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+      }
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onerror = (event: any) => {
+      setIsRecording(false)
+      if (event.error !== 'no-speech') {
+        toast.error(`Mic error: ${event.error}`)
+      }
+    }
+
+    recognition.onend = () => setIsRecording(false)
+
+    recognitionRef.current = recognition
+    recognition.start()
+    setIsRecording(true)
+  }
 
   const isEdit = !!editLog
 
@@ -361,19 +423,48 @@ export function FoodLogSheet({
               {!aiResult && (
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="ai-text-input">What did you eat?</Label>
+                    <div className="flex items-center justify-between">
+                      <Label htmlFor="ai-text-input">What did you eat?</Label>
+                      <button
+                        type="button"
+                        onClick={toggleDictation}
+                        className={[
+                          'flex items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors',
+                          isRecording
+                            ? 'text-red-400 bg-red-500/10'
+                            : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                        ].join(' ')}
+                      >
+                        {isRecording ? (
+                          <>
+                            <MicOff className="w-3.5 h-3.5" />
+                            Stop
+                          </>
+                        ) : (
+                          <>
+                            <Mic className="w-3.5 h-3.5" />
+                            Dictate
+                          </>
+                        )}
+                      </button>
+                    </div>
                     <textarea
                       ref={textAreaRef}
                       id="ai-text-input"
-                      className="w-full min-h-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
-                      placeholder="e.g. 2 eggs scrambled with toast and butter, a glass of OJ"
+                      className={[
+                        'w-full min-h-[120px] rounded-md border bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none transition-colors',
+                        isRecording ? 'border-red-500/50' : 'border-input',
+                      ].join(' ')}
+                      placeholder={isRecording ? 'Listening…' : 'e.g. 2 eggs scrambled with toast and butter, a glass of OJ'}
                       value={textInput}
                       onChange={(e) => setTextInput(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAnalyze()
                       }}
                     />
-                    <p className="text-xs text-muted-foreground">⌘↵ to analyze</p>
+                    <p className="text-xs text-muted-foreground">
+                      {isRecording ? 'Speak now — tap Stop when done' : '⌘↵ to analyze'}
+                    </p>
                   </div>
 
                   {aiError && (

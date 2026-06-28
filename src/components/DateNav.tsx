@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight, CalendarIcon } from 'lucide-react'
 import { format } from 'date-fns'
@@ -8,8 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Calendar } from '@/components/ui/calendar'
 
-function todayUTC(): string {
-  return new Date().toISOString().slice(0, 10)
+// Use the device's local calendar date, not UTC
+function todayLocal(): string {
+  return new Date().toLocaleDateString('en-CA') // YYYY-MM-DD in local timezone
 }
 
 function shiftDay(dateStr: string, delta: number): string {
@@ -19,7 +20,7 @@ function shiftDay(dateStr: string, delta: number): string {
 }
 
 function formatLabel(dateStr: string): string {
-  const today = todayUTC()
+  const today = todayLocal()
   const yesterday = shiftDay(today, -1)
   // Parse at noon UTC so the day doesn't flip for any reasonable timezone
   const d = new Date(dateStr + 'T12:00:00.000Z')
@@ -39,7 +40,7 @@ export function DateNav({
   const router = useRouter()
   const [calOpen, setCalOpen] = useState(false)
 
-  const today = todayUTC()
+  const today = todayLocal()
   const isToday = selectedDate === today
 
   function navigate(dateStr: string) {
@@ -51,9 +52,19 @@ export function DateNav({
     }
   }
 
+  // If the server defaulted to UTC tomorrow (e.g. 9pm ET = 1am UTC next day),
+  // correct to the device's local date on first render.
+  useEffect(() => {
+    const localToday = todayLocal()
+    const hasDateParam = window.location.search.includes('date=')
+    if (!hasDateParam && selectedDate !== localToday) {
+      navigate(localToday)
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   function handleCalSelect(date: Date | undefined) {
     if (!date) return
-    // date from react-day-picker is local midnight; read it as UTC to get the picked calendar day
+    // date from react-day-picker is local midnight; read it as local to get the picked calendar day
     const y = date.getFullYear()
     const m = String(date.getMonth() + 1).padStart(2, '0')
     const d = String(date.getDate()).padStart(2, '0')
