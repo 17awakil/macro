@@ -26,7 +26,7 @@ export function BottomNav() {
             <Link
               key={href}
               href={href}
-              className="flex flex-col items-center gap-1 min-w-[56px] py-2 px-3 rounded-xl transition-colors"
+              className="flex flex-col items-center gap-1 min-w-[56px] py-2 px-3 rounded-xl transition-all duration-150 ease-out active:scale-90 active:bg-muted/50"
               style={isActive ? { color: AMBER } : undefined}
             >
               <Icon

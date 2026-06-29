@@ -6,7 +6,8 @@ import { createClient } from '@/lib/supabase/client'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
 import { MET_VALUES, ACTIVITY_LABELS } from '@/lib/calc/activity'
 import { addActivityPreset, deleteActivityPreset } from '@/app/actions/activity-log'
-import type { ActivityPreset, Profile, Sex, Goal, Intensity } from '@/lib/types'
+import { updateSavedMeal, deleteSavedMeal } from '@/app/actions/saved-meals'
+import type { ActivityPreset, Profile, Sex, Goal, Intensity, SavedMeal } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -84,16 +85,22 @@ export function SettingsForm({
   latestWeight,
   userId,
   presets: initialPresets,
+  savedMeals: initialSavedMeals,
 }: {
   profile: Profile | null
   latestWeight: number | null
   userId: string
   presets: ActivityPreset[]
+  savedMeals: SavedMeal[]
 }) {
   const [localPresets, setLocalPresets] = useState<ActivityPreset[]>(initialPresets)
   const [showAddPreset, setShowAddPreset] = useState(false)
   const [presetForm, setPresetForm] = useState(EMPTY_PRESET)
   const [addingPreset, setAddingPreset] = useState(false)
+  const [localMeals, setLocalMeals] = useState<SavedMeal[]>(initialSavedMeals)
+  const [editMealId, setEditMealId] = useState<number | null>(null)
+  const [mealForm, setMealForm] = useState({ name: '', calories: '', protein_g: '', carbs_g: '', fat_g: '' })
+  const [savingMeal, setSavingMeal] = useState(false)
   const [form, setForm] = useState<FormState>({
     display_name: profile?.display_name ?? '',
     sex: (profile?.sex as Sex) ?? '',
@@ -157,6 +164,49 @@ export function SettingsForm({
       toast.success('Preset removed')
     } catch (err) {
       toast.error('Failed to remove preset', { description: String(err) })
+    }
+  }
+
+  function startEditMeal(meal: SavedMeal) {
+    setEditMealId(meal.id)
+    setMealForm({
+      name: meal.name,
+      calories: String(Math.round(meal.calories)),
+      protein_g: String(meal.protein_g),
+      carbs_g: String(meal.carbs_g),
+      fat_g: String(meal.fat_g),
+    })
+  }
+
+  async function handleSaveMeal() {
+    if (editMealId === null || !mealForm.name.trim()) return
+    setSavingMeal(true)
+    const updated = {
+      name: mealForm.name.trim(),
+      calories: parseFloat(mealForm.calories) || 0,
+      protein_g: parseFloat(mealForm.protein_g) || 0,
+      carbs_g: parseFloat(mealForm.carbs_g) || 0,
+      fat_g: parseFloat(mealForm.fat_g) || 0,
+    }
+    try {
+      await updateSavedMeal(editMealId, updated)
+      setLocalMeals((prev) => prev.map((m) => (m.id === editMealId ? { ...m, ...updated } : m)))
+      toast.success('Meal updated')
+      setEditMealId(null)
+    } catch (err) {
+      toast.error('Failed to update meal', { description: String(err) })
+    }
+    setSavingMeal(false)
+  }
+
+  async function handleDeleteMeal(id: number) {
+    try {
+      await deleteSavedMeal(id)
+      setLocalMeals((prev) => prev.filter((m) => m.id !== id))
+      if (editMealId === id) setEditMealId(null)
+      toast.success('Meal removed')
+    } catch (err) {
+      toast.error('Failed to remove meal', { description: String(err) })
     }
   }
 
@@ -513,6 +563,130 @@ export function SettingsForm({
             >
               + Add preset
             </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="border-border/50">
+        <CardHeader className="pb-4">
+          <CardTitle className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            Saved meals
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {localMeals.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No saved meals yet. After analyzing a meal in the log sheet, tap “Save to my meals” to build your library.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {localMeals.map((meal) =>
+                editMealId === meal.id ? (
+                  <div key={meal.id} className="rounded-xl border border-border/50 p-4 space-y-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="meal-name">Name</Label>
+                      <Input
+                        id="meal-name"
+                        value={mealForm.name}
+                        onChange={(e) => setMealForm((m) => ({ ...m, name: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="meal-calories">Calories (kcal)</Label>
+                      <Input
+                        id="meal-calories"
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        value={mealForm.calories}
+                        onChange={(e) => setMealForm((m) => ({ ...m, calories: e.target.value }))}
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="space-y-2">
+                        <Label htmlFor="meal-protein">Protein</Label>
+                        <Input
+                          id="meal-protein"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={mealForm.protein_g}
+                          onChange={(e) => setMealForm((m) => ({ ...m, protein_g: e.target.value }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="meal-carbs">Carbs</Label>
+                        <Input
+                          id="meal-carbs"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={mealForm.carbs_g}
+                          onChange={(e) => setMealForm((m) => ({ ...m, carbs_g: e.target.value }))}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="meal-fat">Fat</Label>
+                        <Input
+                          id="meal-fat"
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.5"
+                          value={mealForm.fat_g}
+                          onChange={(e) => setMealForm((m) => ({ ...m, fat_g: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleSaveMeal}
+                        disabled={savingMeal || !mealForm.name.trim()}
+                      >
+                        {savingMeal ? 'Saving…' : 'Save'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setEditMealId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={meal.id}
+                    className="flex items-center justify-between rounded-lg border border-border/40 bg-muted/30 px-3 py-2.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => startEditMeal(meal)}
+                      className="text-left min-w-0 flex-1"
+                    >
+                      <p className="text-sm font-medium truncate">{meal.name}</p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {Math.round(meal.calories)} kcal · P {Math.round(meal.protein_g)}g · C {Math.round(meal.carbs_g)}g · F {Math.round(meal.fat_g)}g
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMeal(meal.id)}
+                      className="text-muted-foreground/50 hover:text-destructive transition-colors p-1 shrink-0 ml-2"
+                      aria-label="Remove meal"
+                    >
+                      <Trash2 className="size-4" />
+                    </button>
+                  </div>
+                ),
+              )}
+            </div>
           )}
         </CardContent>
       </Card>

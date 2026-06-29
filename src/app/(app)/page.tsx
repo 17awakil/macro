@@ -2,7 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
 import { calculateRemainingCalories, calculateMacroProgress, getDailySummary } from '@/lib/calc/macros'
-import type { Profile, WeightLog } from '@/lib/types'
+import type { Profile, WeightLog, SavedMeal } from '@/lib/types'
 import { DashboardClient } from './dashboard-client'
 
 export default async function TodayPage({
@@ -22,7 +22,7 @@ export default async function TodayPage({
   } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const [{ data: profile }, summary, { data: weightLogs }, { data: activityLogs }] =
+  const [{ data: profile }, summary, { data: weightLogs }, { data: activityLogs }, { data: savedMeals }] =
     await Promise.all([
       supabase.from('profiles').select('*').eq('id', user.id).single(),
       getDailySummary(supabase, user.id, selectedDate),
@@ -37,6 +37,11 @@ export default async function TodayPage({
         .select('calories_burned')
         .eq('user_id', user.id)
         .eq('logged_at', selectedDate),
+      supabase
+        .from('saved_meals')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('times_logged', { ascending: false }),
     ])
 
   const p = profile as Profile | null
@@ -62,6 +67,7 @@ export default async function TodayPage({
 
   return (
     <DashboardClient
+      savedMeals={(savedMeals as SavedMeal[]) ?? []}
       logs={summary.logs}
       remaining={calculateRemainingCalories(dailyTarget, summary.calories_in - caloriesOut)}
       dailyTarget={dailyTarget}

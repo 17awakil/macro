@@ -16,8 +16,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { addFoodLog, updateFoodLog, deleteFoodLog } from '@/app/actions/food-log'
+import { createSavedMeal, logFromSaved, deleteSavedMeal } from '@/app/actions/saved-meals'
 import { toast } from 'sonner'
-import type { FoodLog, MealType } from '@/lib/types'
+import type { FoodLog, MealType, SavedMeal } from '@/lib/types'
 import type { ClaudeMealResponse } from '@/lib/anthropic/prompts'
 
 const EMPTY_FORM = {
@@ -42,11 +43,13 @@ export function FoodLogSheet({
   onOpenChange,
   editLog,
   logDate,
+  savedMeals = [],
 }: {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
   editLog?: FoodLog | null
-  logDate?: string // ISO date "YYYY-MM-DD"; if absent, defaults to today
+  logDate?: string
+  savedMeals?: SavedMeal[]
 }) {
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
@@ -62,6 +65,18 @@ export function FoodLogSheet({
   const [isRecording, setIsRecording] = useState(false)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null)
+
+  // Saved tab state
+  const [savedServings, setSavedServings] = useState('1')
+  const [savedLogging, setSavedLogging] = useState<number | null>(null)
+
+  // Save-to-library state (shown after AI analysis)
+  const [showSaveToLib, setShowSaveToLib] = useState(false)
+  const [saveLibName, setSaveLibName] = useState('')
+  const [savingToLib, setSavingToLib] = useState(false)
+
+  // Second photo file input ref (library)
+  const libraryInputRef = useRef<HTMLInputElement>(null)
 
   // AI Photo tab state
   const photoInputRef = useRef<HTMLInputElement>(null)
@@ -104,7 +119,7 @@ export function FoodLogSheet({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const recognition: any = new SpeechRecognitionAPI()
     recognition.lang = navigator.language || 'en-US'
-    recognition.continuous = true
+    recognition.continuous = false // iOS Safari doesn't support continuous mode
     recognition.interimResults = false
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -174,6 +189,10 @@ export function FoodLogSheet({
       setPhotoResult(null)
       setPhotoError(null)
       setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+      // Reset save-to-library state
+      setShowSaveToLib(false)
+      setSaveLibName('')
+      setSavedServings('1')
     }
   }, [editLog, isOpen])
 
@@ -302,6 +321,36 @@ export function FoodLogSheet({
     setTimeout(() => textAreaRef.current?.focus(), 50)
   }
 
+  async function handleSaveToLib(name: string, calories: number, protein_g: number, carbs_g: number, fat_g: number) {
+    if (!name.trim()) return
+    setSavingToLib(true)
+    try {
+      await createSavedMeal({ name: name.trim(), calories, protein_g, carbs_g, fat_g })
+      toast.success(`"${name.trim()}" saved to your meals`)
+      setShowSaveToLib(false)
+      setSaveLibName('')
+    } catch (err) {
+      toast.error('Failed to save', { description: String(err) })
+    }
+    setSavingToLib(false)
+  }
+
+  async function handleLogFromSaved(meal: SavedMeal) {
+    const servings = parseFloat(savedServings) || 1
+    setSavedLogging(meal.id)
+    try {
+      const log = await logFromSaved(meal, servings, resolveLoggedAt())
+      toast.success(`${Math.round(meal.calories * servings)} kcal logged`, {
+        duration: 5000,
+        action: { label: 'Undo', onClick: () => deleteFoodLog(log.id) },
+      })
+      onOpenChange(false)
+    } catch (err) {
+      toast.error('Failed to log', { description: String(err) })
+    }
+    setSavedLogging(null)
+  }
+
   // Photo tab handlers
   function handlePhotoSelect(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -397,7 +446,11 @@ export function FoodLogSheet({
           <SheetTitle className="text-base">{isEdit ? 'Edit entry' : 'Log food'}</SheetTitle>
         </SheetHeader>
 
-        <Tabs defaultValue={defaultTab} className="flex flex-col flex-1 overflow-hidden mt-3">
+        <Tabs
+          defaultValue={defaultTab}
+          className="flex flex-col flex-1 overflow-hidden mt-3"
+          onValueChange={() => setShowSaveToLib(false)}
+        >
           <TabsList className="w-full shrink-0 mb-4">
             {!isEdit && (
               <TabsTrigger value="text" className="flex-1">
@@ -412,7 +465,7 @@ export function FoodLogSheet({
             <TabsTrigger value="manual" className="flex-1">
               Manual
             </TabsTrigger>
-            <TabsTrigger value="saved" className="flex-1 opacity-40" disabled>
+            <TabsTrigger value="saved" className="flex-1">
               Saved
             </TabsTrigger>
           </TabsList>
@@ -534,6 +587,51 @@ export function FoodLogSheet({
                     ))}
                   </div>
 
+                  {/* Save to library */}
+                  {!showSaveToLib ? (
+                    <button
+                      type="button"
+                      className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
+                      onClick={() => {
+                        setSaveLibName(textInput.trim().slice(0, 60))
+                        setShowSaveToLib(true)
+                      }}
+                    >
+                      + Save to my meals
+                    </button>
+                  ) : (
+                    <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                      <p className="text-xs font-medium text-muted-foreground">Save to my meals</p>
+                      <Input
+                        placeholder="Meal name"
+                        value={saveLibName}
+                        onChange={(e) => setSaveLibName(e.target.value)}
+                        autoFocus
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          disabled={savingToLib || !saveLibName.trim()}
+                          onClick={() =>
+                            handleSaveToLib(
+                              saveLibName,
+                              parseFloat(aiForm.calories) || 0,
+                              parseFloat(aiForm.protein_g) || 0,
+                              parseFloat(aiForm.carbs_g) || 0,
+                              parseFloat(aiForm.fat_g) || 0,
+                            )
+                          }
+                        >
+                          {savingToLib ? 'Saving…' : 'Save'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setShowSaveToLib(false)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="space-y-3">
                     <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                       Adjust totals before saving
@@ -639,12 +737,20 @@ export function FoodLogSheet({
           {/* AI PHOTO TAB */}
           {!isEdit && (
             <TabsContent value="photo" className="flex-1 overflow-y-auto pb-8">
-              {/* Hidden file input — camera on mobile, file picker on desktop */}
+              {/* Camera input */}
               <input
                 ref={photoInputRef}
                 type="file"
                 accept="image/*"
                 capture="environment"
+                className="hidden"
+                onChange={handlePhotoSelect}
+              />
+              {/* Library input — no capture, shows photo library picker */}
+              <input
+                ref={libraryInputRef}
+                type="file"
+                accept="image/*"
                 className="hidden"
                 onChange={handlePhotoSelect}
               />
@@ -666,7 +772,15 @@ export function FoodLogSheet({
                     className="w-full"
                     onClick={() => photoInputRef.current?.click()}
                   >
-                    Take photo or choose from library
+                    Take photo
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => libraryInputRef.current?.click()}
+                  >
+                    Choose from library
                   </Button>
                 </div>
               )}
@@ -768,6 +882,51 @@ export function FoodLogSheet({
                       </div>
                     ))}
                   </div>
+
+                  {/* Save to library */}
+                  {!showSaveToLib ? (
+                    <button
+                      type="button"
+                      className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors"
+                      onClick={() => {
+                        setSaveLibName(photoResult.items.map((i) => i.name).join(', ').slice(0, 60))
+                        setShowSaveToLib(true)
+                      }}
+                    >
+                      + Save to my meals
+                    </button>
+                  ) : (
+                    <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                      <p className="text-xs font-medium text-muted-foreground">Save to my meals</p>
+                      <Input
+                        placeholder="Meal name"
+                        value={saveLibName}
+                        onChange={(e) => setSaveLibName(e.target.value)}
+                        autoFocus
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          className="flex-1"
+                          disabled={savingToLib || !saveLibName.trim()}
+                          onClick={() =>
+                            handleSaveToLib(
+                              saveLibName,
+                              parseFloat(photoForm.calories) || 0,
+                              parseFloat(photoForm.protein_g) || 0,
+                              parseFloat(photoForm.carbs_g) || 0,
+                              parseFloat(photoForm.fat_g) || 0,
+                            )
+                          }
+                        >
+                          {savingToLib ? 'Saving…' : 'Save'}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setShowSaveToLib(false)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Editable totals */}
                   <div className="space-y-3">
@@ -874,6 +1033,61 @@ export function FoodLogSheet({
             </TabsContent>
           )}
 
+          {/* SAVED MEALS TAB */}
+          {!isEdit && (
+            <TabsContent value="saved" className="flex-1 overflow-y-auto pb-8">
+              {savedMeals.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                  <p className="font-medium">No saved meals yet</p>
+                  <p className="text-sm text-muted-foreground max-w-[240px]">
+                    After analyzing a meal with AI, tap &quot;+ Save to my meals&quot; to add it here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Servings multiplier */}
+                  <div className="flex items-center gap-3">
+                    <Label className="text-sm shrink-0">Servings</Label>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      min="0.25"
+                      step="0.25"
+                      value={savedServings}
+                      onChange={(e) => setSavedServings(e.target.value)}
+                      className="w-24"
+                    />
+                    <p className="text-xs text-muted-foreground">Tap a meal to log it</p>
+                  </div>
+
+                  <div className="rounded-md border border-border divide-y divide-border">
+                    {savedMeals.map((meal) => {
+                      const mult = parseFloat(savedServings) || 1
+                      return (
+                        <div key={meal.id} className="flex items-center justify-between px-3 py-3 gap-3">
+                          <div className="min-w-0">
+                            <p className="font-medium truncate">{meal.name}</p>
+                            <p className="text-xs text-muted-foreground tabular-nums">
+                              {Math.round(meal.calories * mult)} kcal · P {Math.round(meal.protein_g * mult)}g · C {Math.round(meal.carbs_g * mult)}g · F {Math.round(meal.fat_g * mult)}g
+                            </p>
+                          </div>
+                          <Button
+                            size="sm"
+                            disabled={savedLogging === meal.id}
+                            onClick={() => handleLogFromSaved(meal)}
+                            className="shrink-0"
+                          >
+                            {savedLogging === meal.id ? '…' : 'Log'}
+                          </Button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </TabsContent>
+          )}
+
           {/* MANUAL TAB */}
           <TabsContent value="manual" className="flex-1 overflow-y-auto space-y-4 pb-8">
             <div className="space-y-2">
@@ -963,6 +1177,54 @@ export function FoodLogSheet({
                 />
               </div>
             </div>
+
+            {/* Save to library (only when adding, not editing) */}
+            {!isEdit && (
+              showSaveToLib ? (
+                <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                  <p className="text-xs font-medium text-muted-foreground">Save to my meals</p>
+                  <Input
+                    placeholder="Meal name"
+                    value={saveLibName}
+                    onChange={(e) => setSaveLibName(e.target.value)}
+                    autoFocus
+                  />
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      className="flex-1"
+                      disabled={savingToLib || !saveLibName.trim()}
+                      onClick={() =>
+                        handleSaveToLib(
+                          saveLibName,
+                          manualPayload.calories,
+                          manualPayload.protein_g,
+                          manualPayload.carbs_g,
+                          manualPayload.fat_g,
+                        )
+                      }
+                    >
+                      {savingToLib ? 'Saving…' : 'Save'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setShowSaveToLib(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                  disabled={!canSaveManual}
+                  onClick={() => {
+                    setSaveLibName(manualPayload.description.slice(0, 60))
+                    setShowSaveToLib(true)
+                  }}
+                >
+                  + Save to my meals
+                </button>
+              )
+            )}
 
             <div className="space-y-2 pt-2">
               <Button

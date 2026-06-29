@@ -8,7 +8,7 @@ import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
 import { FoodLogSheet } from '@/components/FoodLogSheet'
 import { DateNav } from '@/components/DateNav'
-import type { FoodLog } from '@/lib/types'
+import type { FoodLog, SavedMeal } from '@/lib/types'
 import type { MacroProgress } from '@/lib/calc/macros'
 
 const AMBER = 'oklch(0.78 0.15 75)'
@@ -24,6 +24,7 @@ interface DashboardClientProps {
   fatProgress: MacroProgress
   missingFields: string[]
   selectedDate: string
+  savedMeals: SavedMeal[]
 }
 
 export function DashboardClient({
@@ -37,6 +38,7 @@ export function DashboardClient({
   fatProgress,
   missingFields,
   selectedDate,
+  savedMeals,
 }: DashboardClientProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editLog, setEditLog] = useState<FoodLog | null>(null)
@@ -177,6 +179,7 @@ export function DashboardClient({
         onOpenChange={setSheetOpen}
         editLog={editLog}
         logDate={selectedDate}
+        savedMeals={savedMeals}
       />
     </>
   )

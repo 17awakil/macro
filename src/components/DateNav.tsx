@@ -45,11 +45,9 @@ export function DateNav({
 
   function navigate(dateStr: string) {
     const base = basePath.replace(/\/$/, '')
-    if (dateStr === today) {
-      router.push(base || '/')
-    } else {
-      router.push(`${base || ''}?date=${dateStr}`)
-    }
+    // Always keep the date in the URL — without it the server defaults to UTC "today"
+    // which is wrong for users behind UTC (e.g. 9pm ET = next calendar day in UTC)
+    router.push(`${base || ''}?date=${dateStr}`)
   }
 
   // If the server defaulted to UTC tomorrow (e.g. 9pm ET = 1am UTC next day),
