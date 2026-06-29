@@ -17,6 +17,17 @@ import {
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
 
+// Local YYYY-MM-DD for an instant in the given tz. Defined here (not imported
+// from @/lib/date) because that module pulls in next/headers, which can't be
+// imported into a client component.
+function dateInTimeZone(date: string, tz: string | null): string {
+  try {
+    return new Date(date).toLocaleDateString('en-CA', tz ? { timeZone: tz } : undefined)
+  } catch {
+    return new Date(date).toLocaleDateString('en-CA')
+  }
+}
+
 const AMBER = 'oklch(0.78 0.15 75)'
 const RED = 'oklch(0.65 0.22 25)'
 const BLUE = 'oklch(0.62 0.12 230)'
@@ -66,6 +77,8 @@ interface TrendsClientProps {
   weightLogs: WeightLog[]
   dailyTarget: number
   proteinTarget: number
+  tz: string | null
+  today: string
 }
 
 function linearTrend(
@@ -101,13 +114,17 @@ export function TrendsClient({
   weightLogs,
   dailyTarget,
   proteinTarget,
+  tz,
+  today,
 }: TrendsClientProps) {
   const [days, setDays] = useState(30)
 
   const data = useMemo<DayPoint[]>(() => {
     const foodByDate = new Map<string, { calories: number; protein_g: number }>()
     for (const log of foodLogs) {
-      const date = log.logged_at.slice(0, 10)
+      // Bucket by the user's local calendar day (matches the Today dashboard),
+      // not the raw UTC date — otherwise evening meals shift to the next day.
+      const date = dateInTimeZone(log.logged_at, tz)
       const prev = foodByDate.get(date) ?? { calories: 0, protein_g: 0 }
       foodByDate.set(date, {
         calories: prev.calories + Number(log.calories),
@@ -128,10 +145,11 @@ export function TrendsClient({
       weightByDate.set(log.logged_at, Number(log.weight_kg))
     }
 
-    const today = new Date()
+    // Anchor the axis on the user's local "today" and walk back by calendar day.
+    const anchor = new Date(today + 'T00:00:00.000Z')
     const points: Omit<DayPoint, 'trend' | 'delta'>[] = []
     for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(today)
+      const d = new Date(anchor)
       d.setUTCDate(d.getUTCDate() - i)
       const date = d.toISOString().slice(0, 10)
       const food = foodByDate.get(date)
@@ -170,7 +188,7 @@ export function TrendsClient({
           ? Math.round(trendFn(p.index) * 10) / 10
           : null,
     }))
-  }, [foodLogs, activityLogs, weightLogs, days])
+  }, [foodLogs, activityLogs, weightLogs, days, tz, today, dailyTarget])
 
   const stats = useMemo(() => {
     const logged = data.filter((d) => d.hasData)

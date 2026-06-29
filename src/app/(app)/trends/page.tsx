@@ -1,10 +1,13 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
+import { getUserTimeZone, resolveToday } from '@/lib/date'
 import type { Profile, WeightLog } from '@/lib/types'
 import { TrendsClient } from './trends-client'
 
 export default async function TrendsPage() {
+  const tz = await getUserTimeZone()
+  const todayStr = await resolveToday()
   const supabase = await createClient()
   const {
     data: { user },
@@ -68,6 +71,8 @@ export default async function TrendsPage() {
       }
       dailyTarget={dailyTarget}
       proteinTarget={proteinTarget}
+      tz={tz}
+      today={todayStr}
     />
   )
 }
