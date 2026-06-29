@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { resolveToday, getUserTimeZone } from '@/lib/date'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
 import { calculateRemainingCalories, calculateMacroProgress, getDailySummary } from '@/lib/calc/macros'
 import type { Profile, WeightLog, SavedMeal } from '@/lib/types'
@@ -11,7 +12,8 @@ export default async function TodayPage({
   searchParams: Promise<{ date?: string }>
 }) {
   const { date } = await searchParams
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const tz = await getUserTimeZone()
+  const todayStr = await resolveToday()
   // Reject future dates or malformed params
   const selectedDate =
     date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= todayStr ? date : todayStr
@@ -25,7 +27,7 @@ export default async function TodayPage({
   const [{ data: profile }, summary, { data: weightLogs }, { data: activityLogs }, { data: savedMeals }] =
     await Promise.all([
       supabase.from('profiles').select('*').eq('id', user.id).single(),
-      getDailySummary(supabase, user.id, selectedDate),
+      getDailySummary(supabase, user.id, selectedDate, tz),
       supabase
         .from('weight_logs')
         .select('weight_kg')

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { TimezoneCookie } from "@/components/TimezoneCookie";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -47,6 +48,7 @@ export default function RootLayout({
         {children}
         <Toaster position="top-center" richColors />
         <ServiceWorkerRegister />
+        <TimezoneCookie />
       </body>
     </html>
   );

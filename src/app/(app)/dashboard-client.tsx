@@ -43,7 +43,7 @@ export function DashboardClient({
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editLog, setEditLog] = useState<FoodLog | null>(null)
 
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = new Date().toLocaleDateString('en-CA')
   const isToday = selectedDate === todayStr
 
   function openAdd() {
@@ -156,7 +156,7 @@ export function DashboardClient({
 
       {/* Log activity secondary button */}
       <Link
-        href={`/activity${selectedDate !== new Date().toISOString().slice(0, 10) ? `?date=${selectedDate}` : ''}`}
+        href={`/activity${selectedDate !== todayStr ? `?date=${selectedDate}` : ''}`}
         className="fixed bottom-[72px] right-[76px] z-40 h-10 px-3 rounded-full flex items-center gap-1.5 shadow-lg border border-border/60 bg-card text-muted-foreground text-sm font-medium active:scale-95 transition-transform"
         aria-label="Log activity"
       >

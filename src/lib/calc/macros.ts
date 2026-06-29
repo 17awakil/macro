@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { FoodLog } from '@/lib/types'
+import { localDayRangeUTC } from '@/lib/date'
 
 export interface MacroProgress {
   current: number
@@ -22,7 +23,8 @@ export function calculateMacroProgress(current: number, target: number): MacroPr
 export async function getDailySummary(
   supabase: SupabaseClient,
   userId: string,
-  date?: string // ISO date "YYYY-MM-DD", defaults to today UTC
+  date?: string, // ISO date "YYYY-MM-DD"
+  tz?: string | null // IANA timezone for day bucketing; falls back to UTC
 ): Promise<{
   calories_in: number
   protein_g: number
@@ -31,16 +33,14 @@ export async function getDailySummary(
   logs: FoodLog[]
 }> {
   const dayStr = date ?? new Date().toISOString().slice(0, 10)
-  const todayStart = new Date(dayStr + 'T00:00:00.000Z')
-  const tomorrowStart = new Date(dayStr + 'T00:00:00.000Z')
-  tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1)
+  const { startISO, endISO } = localDayRangeUTC(dayStr, tz ?? null)
 
   const { data: logs } = await supabase
     .from('food_logs')
     .select('*')
     .eq('user_id', userId)
-    .gte('logged_at', todayStart.toISOString())
-    .lt('logged_at', tomorrowStart.toISOString())
+    .gte('logged_at', startISO)
+    .lt('logged_at', endISO)
     .order('logged_at', { ascending: false })
 
   const items = (logs ?? []) as FoodLog[]

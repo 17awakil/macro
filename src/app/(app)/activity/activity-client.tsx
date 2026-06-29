@@ -25,7 +25,7 @@ export function ActivityClient({ activities, presets, weightKg, selectedDate }: 
   const [sheetOpen, setSheetOpen] = useState(false)
   const [selectedPreset, setSelectedPreset] = useState<ActivityPreset | null>(null)
 
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = new Date().toLocaleDateString('en-CA')
   const isToday = selectedDate === todayStr
 
   const totalBurned = activities.reduce((sum, a) => sum + Number(a.calories_burned), 0)

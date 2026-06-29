@@ -159,7 +159,7 @@ export function FoodLogSheet({
   function resolveLoggedAt(): string {
     if (isEdit) return new Date().toISOString()
     if (!logDate) return new Date().toISOString()
-    const todayStr = new Date().toISOString().slice(0, 10)
+    const todayStr = new Date().toLocaleDateString('en-CA')
     if (logDate === todayStr) return new Date().toISOString()
     return `${logDate}T12:00:00.000Z`
   }

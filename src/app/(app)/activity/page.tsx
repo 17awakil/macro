@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { resolveToday } from '@/lib/date'
 import type { ActivityLog, ActivityPreset, WeightLog } from '@/lib/types'
 import { ActivityClient } from './activity-client'
 
@@ -9,7 +10,7 @@ export default async function ActivityPage({
   searchParams: Promise<{ date?: string }>
 }) {
   const { date } = await searchParams
-  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayStr = await resolveToday()
   const selectedDate =
     date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date <= todayStr ? date : todayStr
 
