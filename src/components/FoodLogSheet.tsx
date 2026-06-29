@@ -85,6 +85,7 @@ export function FoodLogSheet({
   const [photoAnalyzing, setPhotoAnalyzing] = useState(false)
   const [photoResult, setPhotoResult] = useState<PhotoResult | null>(null)
   const [photoError, setPhotoError] = useState<string | null>(null)
+  const [photoNote, setPhotoNote] = useState('')
   const [photoForm, setPhotoForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
 
   // Revoke object URL when it changes or on unmount
@@ -188,6 +189,7 @@ export function FoodLogSheet({
       setPhotoPreview(null)
       setPhotoResult(null)
       setPhotoError(null)
+      setPhotoNote('')
       setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
       // Reset save-to-library state
       setShowSaveToLib(false)
@@ -372,6 +374,7 @@ export function FoodLogSheet({
     try {
       const formData = new FormData()
       formData.append('photo', photoFile)
+      if (photoNote.trim()) formData.append('note', photoNote.trim())
 
       const res = await fetch('/api/analyze-photo', {
         method: 'POST',
@@ -434,6 +437,7 @@ export function FoodLogSheet({
     setPhotoPreview(null)
     setPhotoResult(null)
     setPhotoError(null)
+    setPhotoNote('')
     setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
   }
 
@@ -804,6 +808,23 @@ export function FoodLogSheet({
                         </div>
                       </div>
                     )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="photo-note">
+                      Add details <span className="text-muted-foreground font-normal">(optional)</span>
+                    </Label>
+                    <textarea
+                      id="photo-note"
+                      className="w-full min-h-[72px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+                      placeholder="e.g. cooked in 2 tbsp olive oil, the chicken is ~200g, sauce is light"
+                      value={photoNote}
+                      onChange={(e) => setPhotoNote(e.target.value)}
+                      disabled={photoAnalyzing}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Ingredients, portion sizes, or cooking method help the estimate.
+                    </p>
                   </div>
 
                   {photoError && (

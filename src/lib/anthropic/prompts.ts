@@ -10,6 +10,7 @@ export const PHOTO_MEAL_SYSTEM_PROMPT = `You are a nutrition analysis assistant.
 Rules:
 - List every distinct food item visible in the photo.
 - Estimate portion sizes using visual cues (plate diameter ~26cm, spoon ~15ml, hand size, etc.).
+- The user may add a text description with extra details (ingredients, portion sizes, cooking method, brands). Treat that description as authoritative — it overrides visual guesses — and raise your confidence when it resolves ambiguity.
 - If the photo is unclear or not food, set confidence to "low" and note it.
 - If multiple servings or people's plates are visible, estimate only one portion unless clearly shown otherwise.
 - Round calories to nearest 5, macros to nearest 0.5g.`

@@ -14,6 +14,7 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   let file: File
+  let note = ''
   try {
     const formData = await req.formData()
     const f = formData.get('photo')
@@ -21,6 +22,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No photo provided' }, { status: 400 })
     }
     file = f as File
+    const n = formData.get('note')
+    if (typeof n === 'string') note = n.trim().slice(0, 1000)
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
   }
@@ -73,7 +76,9 @@ export async function POST(req: NextRequest) {
             },
             {
               type: 'text',
-              text: 'Analyze this meal and estimate its nutritional content.',
+              text: note
+                ? `Analyze this meal and estimate its nutritional content.\n\nThe user provided these additional details about the meal — treat them as authoritative and use them to resolve anything ambiguous in the photo (ingredients, portion sizes, cooking method, brands):\n${note}`
+                : 'Analyze this meal and estimate its nutritional content.',
             },
           ],
         },
