@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { signInWithPassword } from './actions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -38,14 +39,13 @@ export default function LoginPage() {
     setLoading(true)
     setError(null)
 
-    const supabase = createClient()
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    const { error } = await signInWithPassword(email, password)
 
     if (error) {
       setError(
-        error.message === 'Invalid login credentials'
+        error === 'Invalid login credentials'
           ? 'Wrong email or password.'
-          : error.message,
+          : error,
       )
     } else {
       router.push('/')
