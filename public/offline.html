@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline · Macro</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1rem;
+        padding: 2rem;
+        text-align: center;
+        background: #111111;
+        color: #e5e5e5;
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      h1 {
+        font-size: 3rem;
+        margin: 0;
+        color: #e0a820;
+        letter-spacing: -2px;
+      }
+      p {
+        margin: 0;
+        max-width: 22rem;
+        line-height: 1.5;
+        color: #9a9a9a;
+        font-family: system-ui, sans-serif;
+      }
+      button {
+        margin-top: 0.5rem;
+        background: #e0a820;
+        color: #111;
+        border: 0;
+        border-radius: 0.6rem;
+        padding: 0.7rem 1.4rem;
+        font-size: 0.95rem;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: system-ui, sans-serif;
+      }
+      button:active {
+        transform: scale(0.97);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Macro</h1>
+    <p>
+      You're offline and this screen hasn't been cached yet. Pages you've already
+      opened will still work — reconnect to load anything new.
+    </p>
+    <button onclick="location.reload()">Try again</button>
+  </body>
+</html>
