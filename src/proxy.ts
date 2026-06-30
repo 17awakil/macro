@@ -33,7 +33,10 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith('/login') ||
     pathname.startsWith('/auth') ||
     pathname.startsWith('/_next') ||
-    pathname.startsWith('/favicon')
+    pathname.startsWith('/favicon') ||
+    // Token-authenticated endpoint (Apple Shortcuts) — no session cookie, so
+    // it must not be redirected to /login; the route authenticates itself.
+    pathname.startsWith('/api/ingest-steps')
 
   if (!user && !isPublicPath) {
     const url = request.nextUrl.clone()

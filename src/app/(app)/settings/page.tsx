@@ -1,6 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
+import { headers } from 'next/headers'
 import { SettingsForm } from './settings-form'
+import { StepSyncCard } from './step-sync-card'
 import type { ActivityPreset, Profile, WeightLog, SavedMeal } from '@/lib/types'
 import { Button } from '@/components/ui/button'
 
@@ -34,6 +36,12 @@ export default async function SettingsPage() {
 
   const latestWeight = (weightLogs as WeightLog[] | null)?.[0]?.weight_kg ?? null
 
+  const p = profile as Profile | null
+  const h = await headers()
+  const host = h.get('x-forwarded-host') ?? h.get('host') ?? ''
+  const proto = h.get('x-forwarded-proto') ?? 'https'
+  const ingestUrl = host ? `${proto}://${host}/api/ingest-steps` : '/api/ingest-steps'
+
   async function signOut() {
     'use server'
     const supabase = await createClient()
@@ -52,12 +60,14 @@ export default async function SettingsPage() {
         </div>
 
         <SettingsForm
-          profile={profile as Profile | null}
+          profile={p}
           latestWeight={latestWeight ? Number(latestWeight) : null}
           userId={user.id}
           presets={(presets as ActivityPreset[]) ?? []}
           savedMeals={(savedMeals as SavedMeal[]) ?? []}
         />
+
+        {p?.ingest_token && <StepSyncCard token={p.ingest_token} url={ingestUrl} />}
 
         <form action={signOut} className="pt-4">
           <Button variant="ghost" type="submit" className="w-full text-muted-foreground">

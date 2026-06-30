@@ -19,6 +19,9 @@ import {
   ACTIVITY_LABELS,
   calculateActivityCalories,
   calculateStepCalories,
+  calculatePaceCalories,
+  formatPace,
+  supportsPace,
 } from '@/lib/calc/activity'
 import type { ActivityPreset } from '@/lib/types'
 
@@ -38,6 +41,7 @@ const ACTIVITY_TYPE_OPTIONS = [
 interface Form {
   activity_type: string
   duration_min: string
+  distance_km: string
   steps: string
   intensity: string
   calories_burned: string
@@ -47,6 +51,7 @@ interface Form {
 const EMPTY: Form = {
   activity_type: 'lifting_heavy',
   duration_min: '60',
+  distance_km: '',
   steps: '',
   intensity: 'high',
   calories_burned: '',
@@ -72,6 +77,7 @@ export function ActivityLogSheet({
 
   const isSteps = form.activity_type === 'steps'
   const isCustom = form.activity_type === 'custom'
+  const isPace = supportsPace(form.activity_type)
 
   function autoCalc(f: Form): number {
     if (!weightKg) return 0
@@ -80,8 +86,14 @@ export function ActivityLogSheet({
       return isNaN(s) ? 0 : calculateStepCalories(s, weightKg)
     }
     if (f.activity_type === 'custom') return 0
-    const met = MET_VALUES[f.activity_type]
     const dur = parseFloat(f.duration_min)
+    // Pace-aware estimate when distance is supplied (running/walking)
+    if (supportsPace(f.activity_type)) {
+      const dist = parseFloat(f.distance_km)
+      const paceCal = calculatePaceCalories(f.activity_type, dist, dur, weightKg)
+      if (paceCal !== null) return paceCal
+    }
+    const met = MET_VALUES[f.activity_type]
     if (!met || isNaN(dur) || dur <= 0) return 0
     return calculateActivityCalories(met, weightKg, dur)
   }
@@ -93,6 +105,7 @@ export function ActivityLogSheet({
       const base: Form = {
         activity_type: preset.activity_type,
         duration_min: preset.default_duration_min?.toString() ?? '60',
+        distance_km: '',
         steps: '',
         intensity: preset.default_intensity ?? 'moderate',
         calories_burned: '',
@@ -126,6 +139,9 @@ export function ActivityLogSheet({
 
   const calories = Math.round(parseFloat(form.calories_burned) || 0)
   const canSave = calories > 0
+  const pace = isPace
+    ? formatPace(parseFloat(form.distance_km), parseFloat(form.duration_min))
+    : null
 
   async function handleSave() {
     if (!canSave) return
@@ -134,6 +150,7 @@ export function ActivityLogSheet({
       const log = await addActivityLog({
         activity_type: form.activity_type,
         duration_min: !isSteps && !isCustom && form.duration_min ? parseInt(form.duration_min) : null,
+        distance_km: isPace && form.distance_km ? parseFloat(form.distance_km) : null,
         steps: isSteps && form.steps ? parseInt(form.steps) : null,
         calories_burned: calories,
         intensity: (!isSteps && form.intensity) ? (form.intensity as 'low' | 'moderate' | 'high' | 'very_high') : null,
@@ -206,20 +223,49 @@ export function ActivityLogSheet({
               </p>
             </div>
           ) : !isCustom ? (
-            /* Duration input */
-            <div className="space-y-2">
-              <Label htmlFor="act-duration">Duration (minutes)</Label>
-              <Input
-                id="act-duration"
-                type="number"
-                inputMode="numeric"
-                min="1"
-                step="5"
-                placeholder="60"
-                value={form.duration_min}
-                onChange={(e) => set('duration_min', e.target.value)}
-              />
-            </div>
+            /* Duration (+ distance for running/walking) */
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="act-duration">Duration (minutes)</Label>
+                <Input
+                  id="act-duration"
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="5"
+                  placeholder="60"
+                  value={form.duration_min}
+                  onChange={(e) => set('duration_min', e.target.value)}
+                />
+              </div>
+
+              {isPace && (
+                <div className="space-y-2">
+                  <Label htmlFor="act-distance">
+                    Distance (km) <span className="text-muted-foreground font-normal">(optional)</span>
+                  </Label>
+                  <Input
+                    id="act-distance"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.1"
+                    placeholder="e.g. 5"
+                    value={form.distance_km}
+                    onChange={(e) => set('distance_km', e.target.value)}
+                  />
+                  {pace ? (
+                    <p className="text-xs text-muted-foreground">
+                      Pace {pace} · estimate uses your actual speed
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Add distance for a pace-based calorie estimate
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
           ) : null}
 
           {/* Intensity — not shown for steps or custom */}

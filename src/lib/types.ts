@@ -16,6 +16,7 @@ export interface Profile {
   goal_weight_kg: number | null
   goal_target_date: string | null
   weekly_loss_kg: number
+  ingest_token: string
   created_at: string
   updated_at: string
 }

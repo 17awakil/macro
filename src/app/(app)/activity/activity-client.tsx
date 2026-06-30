@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { DateNav } from '@/components/DateNav'
 import { ActivityLogSheet } from '@/components/ActivityLogSheet'
 import { deleteActivityLog } from '@/app/actions/activity-log'
-import { ACTIVITY_LABELS, calculateActivityCalories, calculateStepCalories, MET_VALUES } from '@/lib/calc/activity'
+import { ACTIVITY_LABELS, calculateActivityCalories, calculateStepCalories, formatPace, MET_VALUES } from '@/lib/calc/activity'
 import { toast } from 'sonner'
 import type { ActivityLog, ActivityPreset } from '@/lib/types'
 import Link from 'next/link'
@@ -201,6 +201,12 @@ function ActivityCard({
   const label = ACTIVITY_LABELS[activity.activity_type] ?? activity.activity_type
   const meta: string[] = []
   if (activity.duration_min) meta.push(`${activity.duration_min} min`)
+  if (activity.distance_km) meta.push(`${activity.distance_km} km`)
+  const pace =
+    activity.distance_km && activity.duration_min
+      ? formatPace(Number(activity.distance_km), Number(activity.duration_min))
+      : null
+  if (pace) meta.push(pace)
   if (activity.steps) meta.push(`${activity.steps.toLocaleString()} steps`)
   if (activity.intensity) meta.push(activity.intensity.replace('_', ' '))
 

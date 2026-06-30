@@ -7,6 +7,7 @@ import type { Intensity } from '@/lib/types'
 interface ActivityLogData {
   activity_type: string
   duration_min?: number | null
+  distance_km?: number | null
   steps?: number | null
   calories_burned: number
   intensity?: Intensity | null
@@ -28,6 +29,7 @@ export async function addActivityLog(data: ActivityLogData) {
       logged_at: data.logged_at ?? new Date().toISOString().slice(0, 10),
       activity_type: data.activity_type,
       duration_min: data.duration_min ?? null,
+      distance_km: data.distance_km ?? null,
       steps: data.steps ?? null,
       calories_burned: data.calories_burned,
       intensity: data.intensity ?? null,
