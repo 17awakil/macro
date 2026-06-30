@@ -62,6 +62,22 @@ export default async function TodayPage({
     weekly_loss_kg: p?.weekly_loss_kg,
   })
 
+  // Sign photo paths (private bucket) so the client can render thumbnails.
+  const photoPaths = summary.logs
+    .map((l) => l.photo_url)
+    .filter((p): p is string => !!p)
+  if (photoPaths.length > 0) {
+    const { data: signed } = await supabase.storage
+      .from('meal-photos')
+      .createSignedUrls(photoPaths, 60 * 60)
+    const urlByPath = new Map(
+      (signed ?? []).map((s) => [s.path, s.signedUrl]),
+    )
+    for (const log of summary.logs) {
+      if (log.photo_url) log.photo_signed_url = urlByPath.get(log.photo_url) ?? null
+    }
+  }
+
   const dailyTarget = outcome.ok ? outcome.result.target : 0
   const macroTargets = outcome.ok
     ? { protein_g: outcome.result.protein_g, fat_g: outcome.result.fat_g, carbs_g: outcome.result.carbs_g }

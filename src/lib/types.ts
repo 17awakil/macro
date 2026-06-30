@@ -47,6 +47,9 @@ export interface FoodLog {
   ai_raw_response: Record<string, unknown> | null
   edited: boolean
   created_at: string
+  // Runtime-only: short-lived signed URL for photo_url (private bucket).
+  // Not a DB column — attached server-side when rendering.
+  photo_signed_url?: string | null
 }
 
 export interface SavedMeal {

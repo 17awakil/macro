@@ -27,6 +27,15 @@ export function MealCard({ log, onEdit }: { log: FoodLog; onEdit: (log: FoodLog)
       className="w-full text-left px-4 py-3 rounded-xl bg-card border border-border/40 hover:border-border/80 active:scale-[0.99] transition-all"
     >
       <div className="flex items-start justify-between gap-3">
+        {log.photo_signed_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={log.photo_signed_url}
+            alt={log.description}
+            className="w-9 h-9 rounded-md object-cover shrink-0 border border-border/40"
+            loading="lazy"
+          />
+        )}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1">
             {log.meal_type && (

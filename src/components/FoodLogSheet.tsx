@@ -1111,6 +1111,15 @@ export function FoodLogSheet({
 
           {/* MANUAL TAB */}
           <TabsContent value="manual" className="flex-1 overflow-y-auto space-y-4 pb-8">
+            {isEdit && editLog?.photo_signed_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={editLog.photo_signed_url}
+                alt={editLog.description}
+                className="max-h-40 w-auto mx-auto rounded-lg object-contain border border-border/40"
+              />
+            )}
+
             <div className="space-y-2">
               <Label htmlFor="log-description">What did you eat?</Label>
               <Input
