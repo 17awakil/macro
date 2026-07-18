@@ -1,10 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import { Mic, MicOff } from 'lucide-react'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -24,6 +27,7 @@ import {
   supportsPace,
 } from '@/lib/calc/activity'
 import type { ActivityPreset } from '@/lib/types'
+import type { ClaudeActivityResponse } from '@/lib/anthropic/prompts'
 
 const INTENSITY_OPTIONS = [
   { value: 'low', label: 'Low' },
@@ -37,6 +41,12 @@ const ACTIVITY_TYPE_OPTIONS = [
   { value: 'steps', label: 'Steps' },
   { value: 'custom', label: 'Custom (manual calories)' },
 ]
+
+const CONFIDENCE_STYLE: Record<string, string> = {
+  high: 'bg-green-500/20 text-green-400 border-green-500/30',
+  medium: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  low: 'bg-red-500/20 text-red-400 border-red-500/30',
+}
 
 interface Form {
   activity_type: string
@@ -74,6 +84,17 @@ export function ActivityLogSheet({
   const [form, setForm] = useState<Form>(EMPTY)
   const [saving, setSaving] = useState(false)
   const [caloriesManual, setCaloriesManual] = useState(false)
+
+  // AI tab state
+  const [textInput, setTextInput] = useState('')
+  const [analyzing, setAnalyzing] = useState(false)
+  const [aiResult, setAiResult] = useState<ClaudeActivityResponse | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [aiForm, setAiForm] = useState({ calories: '', note: '' })
+  const textAreaRef = useRef<HTMLTextAreaElement>(null)
+  const [isRecording, setIsRecording] = useState(false)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recognitionRef = useRef<any>(null)
 
   const isSteps = form.activity_type === 'steps'
   const isCustom = form.activity_type === 'custom'
@@ -118,8 +139,73 @@ export function ActivityLogSheet({
       setForm(EMPTY)
       setCaloriesManual(false)
     }
+    // Reset AI state
+    setTextInput('')
+    setAnalyzing(false)
+    setAiResult(null)
+    setAiError(null)
+    setAiForm({ calories: '', note: '' })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, preset])
+
+  // Stop recording when the sheet closes
+  useEffect(() => {
+    if (!isOpen && isRecording) {
+      recognitionRef.current?.stop()
+      setIsRecording(false)
+    }
+  }, [isOpen, isRecording])
+
+  function toggleDictation() {
+    if (isRecording) {
+      recognitionRef.current?.stop()
+      setIsRecording(false)
+      return
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const SpeechRecognitionAPI = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognitionAPI) {
+      toast.error('Voice dictation is not supported on this browser')
+      return
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const recognition: any = new SpeechRecognitionAPI()
+    recognition.lang = navigator.language || 'en-US'
+    recognition.continuous = false // iOS Safari doesn't support continuous mode
+    recognition.interimResults = false
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onresult = (event: any) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const transcript = Array.from(event.results as any[])
+        .slice(event.resultIndex)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .filter((r: any) => r.isFinal)
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .map((r: any) => r[0].transcript)
+        .join(' ')
+        .trim()
+      if (transcript) {
+        setTextInput((prev) => (prev ? `${prev} ${transcript}` : transcript))
+      }
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    recognition.onerror = (event: any) => {
+      setIsRecording(false)
+      if (event.error !== 'no-speech') {
+        toast.error(`Mic error: ${event.error}`)
+      }
+    }
+
+    recognition.onend = () => setIsRecording(false)
+
+    recognitionRef.current = recognition
+    recognition.start()
+    setIsRecording(true)
+  }
 
   function set<K extends keyof Form>(field: K, value: string) {
     setForm((prev) => {
@@ -169,7 +255,384 @@ export function ActivityLogSheet({
     setSaving(false)
   }
 
+  async function handleAnalyze() {
+    if (!textInput.trim()) return
+    setAnalyzing(true)
+    setAiResult(null)
+    setAiError(null)
+
+    try {
+      const res = await fetch('/api/analyze-activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: textInput.trim(), weightKg }),
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        setAiError(data.error ?? 'Analysis failed')
+      } else {
+        const result = data as ClaudeActivityResponse
+        setAiResult(result)
+        setAiForm({
+          calories: String(Math.round(result.calories_burned)),
+          note: textInput.trim(),
+        })
+      }
+    } catch {
+      setAiError('Network error. Check your connection and try again.')
+    }
+    setAnalyzing(false)
+  }
+
+  async function handleSaveAi() {
+    if (!aiResult) return
+    const cals = Math.round(parseFloat(aiForm.calories) || 0)
+    if (cals <= 0) return
+    setSaving(true)
+    try {
+      const log = await addActivityLog({
+        activity_type: aiResult.activity_type,
+        duration_min: aiResult.activity_type !== 'steps' ? aiResult.duration_min ?? null : null,
+        distance_km: aiResult.distance_km ?? null,
+        steps: aiResult.activity_type === 'steps' ? aiResult.steps ?? null : null,
+        calories_burned: cals,
+        intensity: aiResult.activity_type !== 'steps' ? aiResult.intensity ?? null : null,
+        note: aiForm.note.trim() || null,
+        logged_at: logDate,
+      })
+      const label = ACTIVITY_LABELS[aiResult.activity_type] ?? aiResult.summary ?? aiResult.activity_type
+      toast.success(`${label} — ${cals} kcal burned`, {
+        duration: 5000,
+        action: { label: 'Undo', onClick: () => deleteActivityLog(log.id) },
+      })
+      onOpenChange(false)
+    } catch (err) {
+      toast.error('Failed to save', { description: String(err) })
+    }
+    setSaving(false)
+  }
+
+  function handleDiscardAi() {
+    setAiResult(null)
+    setAiError(null)
+    setTextInput('')
+    setTimeout(() => textAreaRef.current?.focus(), 50)
+  }
+
   const title = preset?.label ?? 'Log activity'
+
+  const aiTab = (
+    <>
+      {!aiResult && (
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="ai-activity-input">What did you do?</Label>
+              <button
+                type="button"
+                onClick={toggleDictation}
+                className={[
+                  'flex items-center gap-1 text-xs px-2 py-1 rounded-md transition-colors',
+                  isRecording
+                    ? 'text-red-400 bg-red-500/10'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                ].join(' ')}
+              >
+                {isRecording ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    Dictate
+                  </>
+                )}
+              </button>
+            </div>
+            <textarea
+              ref={textAreaRef}
+              id="ai-activity-input"
+              className={[
+                'w-full min-h-[120px] rounded-md border bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none transition-colors',
+                isRecording ? 'border-red-500/50' : 'border-input',
+              ].join(' ')}
+              placeholder={isRecording ? 'Listening…' : 'e.g. played competitive soccer for about 90 minutes, then a 20 min cooldown walk'}
+              value={textInput}
+              onChange={(e) => setTextInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleAnalyze()
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              {isRecording ? 'Speak now — tap Stop when done' : '⌘↵ to analyze'}
+            </p>
+          </div>
+
+          {aiError && (
+            <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400">
+              {aiError}
+            </div>
+          )}
+
+          <Button
+            className="w-full"
+            size="lg"
+            onClick={handleAnalyze}
+            disabled={analyzing || !textInput.trim()}
+          >
+            {analyzing ? (
+              <span className="flex items-center gap-2">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                Analyzing…
+              </span>
+            ) : (
+              'Analyze'
+            )}
+          </Button>
+        </div>
+      )}
+
+      {aiResult && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge variant="outline" className={CONFIDENCE_STYLE[aiResult.confidence]}>
+              {aiResult.confidence} confidence
+            </Badge>
+            {aiResult.notes && (
+              <p className="text-xs text-muted-foreground">{aiResult.notes}</p>
+            )}
+          </div>
+
+          {/* Detected activity summary */}
+          <div className="rounded-md border border-border bg-muted/30 px-3 py-2.5 text-sm">
+            <p className="font-medium">
+              {ACTIVITY_LABELS[aiResult.activity_type] ?? aiResult.summary}
+            </p>
+            {(() => {
+              const meta: string[] = []
+              if (aiResult.duration_min) meta.push(`${aiResult.duration_min} min`)
+              if (aiResult.distance_km) meta.push(`${aiResult.distance_km} km`)
+              if (aiResult.steps) meta.push(`${aiResult.steps.toLocaleString()} steps`)
+              if (aiResult.activity_type !== 'steps' && aiResult.intensity)
+                meta.push(aiResult.intensity.replace('_', ' '))
+              return meta.length > 0 ? (
+                <p className="text-xs text-muted-foreground mt-0.5">{meta.join(' · ')}</p>
+              ) : null
+            })()}
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+              Adjust before saving
+            </p>
+
+            <div className="space-y-2">
+              <Label htmlFor="ai-act-calories">Calories burned (kcal)</Label>
+              <Input
+                id="ai-act-calories"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                value={aiForm.calories}
+                onChange={(e) => setAiForm((prev) => ({ ...prev, calories: e.target.value }))}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="ai-act-note">Note (optional)</Label>
+              <Input
+                id="ai-act-note"
+                placeholder="e.g. felt strong today"
+                value={aiForm.note}
+                onChange={(e) => setAiForm((prev) => ({ ...prev, note: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-2">
+            <Button
+              className="w-full"
+              size="lg"
+              onClick={handleSaveAi}
+              disabled={saving || !aiForm.calories || parseFloat(aiForm.calories) <= 0}
+            >
+              {saving ? 'Saving…' : `Log ${Math.round(parseFloat(aiForm.calories) || 0)} kcal burned`}
+            </Button>
+            <Button variant="ghost" className="w-full" onClick={handleDiscardAi} disabled={saving}>
+              Discard
+            </Button>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
+  const manualForm = (
+    <>
+      {/* Activity type — only shown for custom (non-preset) */}
+      {!preset && (
+        <div className="space-y-2">
+          <Label>Activity type</Label>
+          <Select
+            value={form.activity_type}
+            onValueChange={(v) => {
+              setCaloriesManual(false)
+              set('activity_type', v)
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ACTIVITY_TYPE_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {/* Steps input */}
+      {isSteps ? (
+        <div className="space-y-2">
+          <Label htmlFor="act-steps">Steps</Label>
+          <Input
+            id="act-steps"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            step="100"
+            placeholder="e.g. 10000"
+            value={form.steps}
+            onChange={(e) => set('steps', e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            Only steps above 3,000 count toward burn
+          </p>
+        </div>
+      ) : !isCustom ? (
+        /* Duration (+ distance for running/walking) */
+        <>
+          <div className="space-y-2">
+            <Label htmlFor="act-duration">Duration (minutes)</Label>
+            <Input
+              id="act-duration"
+              type="number"
+              inputMode="numeric"
+              min="1"
+              step="5"
+              placeholder="60"
+              value={form.duration_min}
+              onChange={(e) => set('duration_min', e.target.value)}
+            />
+          </div>
+
+          {isPace && (
+            <div className="space-y-2">
+              <Label htmlFor="act-distance">
+                Distance (km) <span className="text-muted-foreground font-normal">(optional)</span>
+              </Label>
+              <Input
+                id="act-distance"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="0.1"
+                placeholder="e.g. 5"
+                value={form.distance_km}
+                onChange={(e) => set('distance_km', e.target.value)}
+              />
+              {pace ? (
+                <p className="text-xs text-muted-foreground">
+                  Pace {pace} · estimate uses your actual speed
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Add distance for a pace-based calorie estimate
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {/* Intensity — not shown for steps or custom */}
+      {!isSteps && !isCustom && (
+        <div className="space-y-2">
+          <Label>Intensity</Label>
+          <Select value={form.intensity} onValueChange={(v) => set('intensity', v)}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {INTENSITY_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {/* Calories burned */}
+      <div className="space-y-2">
+        <Label htmlFor="act-calories">Calories burned (kcal)</Label>
+        <Input
+          id="act-calories"
+          type="number"
+          inputMode="numeric"
+          min="0"
+          step="1"
+          placeholder="0"
+          value={form.calories_burned}
+          onChange={(e) => handleCaloriesChange(e.target.value)}
+        />
+        {!caloriesManual && !isCustom && weightKg && calories > 0 && (
+          <p className="text-xs text-muted-foreground">
+            Auto-calculated · edit to override
+          </p>
+        )}
+        {!weightKg && (
+          <p className="text-xs text-amber-500/80">
+            Set your weight in Settings for auto-calculation
+          </p>
+        )}
+      </div>
+
+      {/* Note */}
+      <div className="space-y-2">
+        <Label htmlFor="act-note">Note (optional)</Label>
+        <Input
+          id="act-note"
+          placeholder="e.g. felt strong today"
+          value={form.note}
+          onChange={(e) => set('note', e.target.value)}
+        />
+      </div>
+
+      <div className="pt-2">
+        <Button
+          className="w-full"
+          size="lg"
+          onClick={handleSave}
+          disabled={saving || !canSave}
+        >
+          {saving
+            ? 'Saving…'
+            : calories > 0
+              ? `Log ${calories} kcal burned`
+              : 'Enter calories to log'}
+        </Button>
+      </div>
+    </>
+  )
 
   return (
     <Sheet open={isOpen} onOpenChange={onOpenChange}>
@@ -178,166 +641,28 @@ export function ActivityLogSheet({
           <SheetTitle className="text-base">{title}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 overflow-y-auto space-y-4 pt-4 pb-8">
-          {/* Activity type — only shown for custom (non-preset) */}
-          {!preset && (
-            <div className="space-y-2">
-              <Label>Activity type</Label>
-              <Select
-                value={form.activity_type}
-                onValueChange={(v) => {
-                  setCaloriesManual(false)
-                  set('activity_type', v)
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {ACTIVITY_TYPE_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
+        {preset ? (
+          <div className="flex-1 overflow-y-auto space-y-4 pt-4 pb-8">{manualForm}</div>
+        ) : (
+          <Tabs defaultValue="ai" className="flex flex-col flex-1 overflow-hidden mt-3">
+            <TabsList className="w-full shrink-0 mb-4">
+              <TabsTrigger value="ai" className="flex-1">
+                AI
+              </TabsTrigger>
+              <TabsTrigger value="manual" className="flex-1">
+                Manual
+              </TabsTrigger>
+            </TabsList>
 
-          {/* Steps input */}
-          {isSteps ? (
-            <div className="space-y-2">
-              <Label htmlFor="act-steps">Steps</Label>
-              <Input
-                id="act-steps"
-                type="number"
-                inputMode="numeric"
-                min="0"
-                step="100"
-                placeholder="e.g. 10000"
-                value={form.steps}
-                onChange={(e) => set('steps', e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Only steps above 3,000 count toward burn
-              </p>
-            </div>
-          ) : !isCustom ? (
-            /* Duration (+ distance for running/walking) */
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="act-duration">Duration (minutes)</Label>
-                <Input
-                  id="act-duration"
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  step="5"
-                  placeholder="60"
-                  value={form.duration_min}
-                  onChange={(e) => set('duration_min', e.target.value)}
-                />
-              </div>
+            <TabsContent value="ai" className="flex-1 overflow-y-auto pb-8">
+              {aiTab}
+            </TabsContent>
 
-              {isPace && (
-                <div className="space-y-2">
-                  <Label htmlFor="act-distance">
-                    Distance (km) <span className="text-muted-foreground font-normal">(optional)</span>
-                  </Label>
-                  <Input
-                    id="act-distance"
-                    type="number"
-                    inputMode="decimal"
-                    min="0"
-                    step="0.1"
-                    placeholder="e.g. 5"
-                    value={form.distance_km}
-                    onChange={(e) => set('distance_km', e.target.value)}
-                  />
-                  {pace ? (
-                    <p className="text-xs text-muted-foreground">
-                      Pace {pace} · estimate uses your actual speed
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      Add distance for a pace-based calorie estimate
-                    </p>
-                  )}
-                </div>
-              )}
-            </>
-          ) : null}
-
-          {/* Intensity — not shown for steps or custom */}
-          {!isSteps && !isCustom && (
-            <div className="space-y-2">
-              <Label>Intensity</Label>
-              <Select value={form.intensity} onValueChange={(v) => set('intensity', v)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {INTENSITY_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-
-          {/* Calories burned */}
-          <div className="space-y-2">
-            <Label htmlFor="act-calories">Calories burned (kcal)</Label>
-            <Input
-              id="act-calories"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              step="1"
-              placeholder="0"
-              value={form.calories_burned}
-              onChange={(e) => handleCaloriesChange(e.target.value)}
-            />
-            {!caloriesManual && !isCustom && weightKg && calories > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Auto-calculated · edit to override
-              </p>
-            )}
-            {!weightKg && (
-              <p className="text-xs text-amber-500/80">
-                Set your weight in Settings for auto-calculation
-              </p>
-            )}
-          </div>
-
-          {/* Note */}
-          <div className="space-y-2">
-            <Label htmlFor="act-note">Note (optional)</Label>
-            <Input
-              id="act-note"
-              placeholder="e.g. felt strong today"
-              value={form.note}
-              onChange={(e) => set('note', e.target.value)}
-            />
-          </div>
-
-          <div className="pt-2">
-            <Button
-              className="w-full"
-              size="lg"
-              onClick={handleSave}
-              disabled={saving || !canSave}
-            >
-              {saving
-                ? 'Saving…'
-                : calories > 0
-                  ? `Log ${calories} kcal burned`
-                  : 'Enter calories to log'}
-            </Button>
-          </div>
-        </div>
+            <TabsContent value="manual" className="flex-1 overflow-y-auto space-y-4 pb-8">
+              {manualForm}
+            </TabsContent>
+          </Tabs>
+        )}
       </SheetContent>
     </Sheet>
   )

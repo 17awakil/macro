@@ -55,6 +55,77 @@ export const LOG_MEAL_TOOL = {
   },
 }
 
+export const TEXT_ACTIVITY_SYSTEM_PROMPT = `You are a fitness analysis assistant. Given a user's plain-language description of physical activity they completed, estimate the calories burned and extract structured details.
+
+Rules:
+- Pick the closest matching activity_type from the allowed list. Use "custom" only when nothing fits.
+- If the user states a duration, use it. Otherwise infer a typical duration for the activity and mention the assumption in notes.
+- For running, walking, or cycling, set distance_km when the user mentions a distance.
+- For a step count, set activity_type to "steps", fill the steps field, and only count steps above a 3,000/day baseline toward the burn.
+- Estimate calories_burned from the user's body weight (given below), the activity's typical MET value, and the duration. If no weight is provided, assume an average 70 kg adult and note it.
+- Set intensity from the described effort. Leave it null for steps.
+- Round calories_burned to the nearest 5.
+- Keep summary to a short human label, e.g. "Soccer game" or "5 km run".
+- If the description is too vague to estimate, set confidence to "low" and make a best guess.`
+
+export const LOG_ACTIVITY_TOOL = {
+  name: 'log_activity',
+  description: 'Return the estimated calorie burn and structured details for the described physical activity',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      activity_type: {
+        type: 'string',
+        enum: [
+          'walking_casual',
+          'walking_brisk',
+          'running_moderate',
+          'running_fast',
+          'cycling_moderate',
+          'soccer_casual',
+          'soccer_competitive',
+          'lifting_moderate',
+          'lifting_heavy',
+          'hiit',
+          'steps',
+          'custom',
+        ],
+      },
+      summary: { type: 'string', description: 'Short human label, e.g. "Soccer game"' },
+      duration_min: { type: ['number', 'null'] },
+      distance_km: { type: ['number', 'null'] },
+      steps: { type: ['number', 'null'] },
+      intensity: { type: ['string', 'null'], enum: ['low', 'moderate', 'high', 'very_high', null] },
+      calories_burned: { type: 'number' },
+      confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+      notes: { type: 'string', description: "Any caveats, e.g. 'assumed 45 min at moderate pace'" },
+    },
+    required: [
+      'activity_type',
+      'summary',
+      'duration_min',
+      'distance_km',
+      'steps',
+      'intensity',
+      'calories_burned',
+      'confidence',
+      'notes',
+    ],
+  },
+}
+
+export interface ClaudeActivityResponse {
+  activity_type: string
+  summary: string
+  duration_min: number | null
+  distance_km: number | null
+  steps: number | null
+  intensity: 'low' | 'moderate' | 'high' | 'very_high' | null
+  calories_burned: number
+  confidence: 'high' | 'medium' | 'low'
+  notes: string
+}
+
 export interface ClaudeMealItem {
   name: string
   quantity: string
