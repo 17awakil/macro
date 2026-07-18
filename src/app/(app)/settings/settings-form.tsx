@@ -56,6 +56,7 @@ function computeCalcs(form: FormState) {
     weight_kg: form.current_weight_kg || null,
     activity_multiplier: form.activity_multiplier || null,
     weekly_loss_kg: form.weekly_loss_kg || null,
+    goal: form.goal,
   })
   return outcome.ok ? outcome.result : null
 }
@@ -352,26 +353,12 @@ export function SettingsForm({
                 ))}
               </SelectContent>
             </Select>
-            {form.activity_multiplier !== '1.2' ? (
-              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500/90 space-y-1.5">
-                <p className="font-medium">Heads up: this may double-count exercise</p>
-                <p className="text-amber-500/80">
-                  This level already builds workouts into your daily target. If you also log gym
-                  sessions or walks on the Activity tab, those calories get added back a second
-                  time — inflating your budget and slowing weight loss on active days.
-                </p>
-                <p className="text-amber-500/80">
-                  For a schedule that swings between active and sedentary days, set this to{' '}
-                  <span className="font-medium">Sedentary</span> and log all your activity instead —
-                  then each day&apos;s target reflects what you actually did.
-                </p>
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Your target assumes no exercise — log gym sessions, walks, and steps on the Activity
-                tab and they&apos;ll be added to each day&apos;s budget.
-              </p>
-            )}
+            <p className="text-xs text-muted-foreground">
+              Your daily target now starts from a <span className="font-medium">sedentary baseline</span>{' '}
+              and adds the steps and workouts you log on the Activity tab — counted once, so exercise
+              is never double-counted. This activity level is kept for reference only and no longer
+              changes your target.
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -408,18 +395,22 @@ export function SettingsForm({
                 onChange={(e) => update('goal_weight_kg', e.target.value)}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="weekly_loss_kg">Weekly loss (kg)</Label>
-              <Input
-                id="weekly_loss_kg"
-                type="number"
-                step="0.1"
-                min="0.1"
-                max="1.5"
-                value={form.weekly_loss_kg}
-                onChange={(e) => update('weekly_loss_kg', e.target.value)}
-              />
-            </div>
+            {form.goal !== 'maintain' && (
+              <div className="space-y-2">
+                <Label htmlFor="weekly_loss_kg">
+                  {form.goal === 'gain' ? 'Weekly gain (kg)' : 'Weekly loss (kg)'}
+                </Label>
+                <Input
+                  id="weekly_loss_kg"
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  max="1.5"
+                  value={form.weekly_loss_kg}
+                  onChange={(e) => update('weekly_loss_kg', e.target.value)}
+                />
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -434,12 +425,23 @@ export function SettingsForm({
           <CardContent className="space-y-4">
             <div className="grid grid-cols-3 gap-4">
               <CalcStat label="BMR" value={calcs.bmr} unit="kcal" />
-              <CalcStat label="TDEE" value={calcs.tdee} unit="kcal" />
-              <CalcStat label="Target" value={calcs.target} unit="kcal" accent />
+              <CalcStat label="Baseline" value={Math.round(calcs.breakdown.sedentaryBaseline)} unit="kcal" />
+              <CalcStat label="Base target" value={calcs.target} unit="kcal" accent />
             </div>
+            <p className="text-xs text-muted-foreground">
+              Baseline is your sedentary maintenance (BMR × 1.2). Your daily target starts here and
+              rises as you log steps and workouts on the Activity tab — so no exercise is counted
+              twice.{' '}
+              {calcs.breakdown.dailyDeficit > 0
+                ? `Then a ${Math.round(calcs.breakdown.dailyDeficit)} kcal/day deficit for fat loss.`
+                : calcs.breakdown.dailySurplus > 0
+                  ? `Then a ${Math.round(calcs.breakdown.dailySurplus)} kcal/day surplus to build muscle.`
+                  : 'No deficit or surplus — you’re eating at maintenance.'}
+            </p>
             {calcs.floorHit && (
               <p className="text-xs text-destructive">
-                Timeline is aggressive — target is at the safe minimum. Consider a slower loss rate.
+                Timeline is aggressive — base target is at the safe minimum
+                ({Math.round(calcs.breakdown.minimumCalorieTarget)} kcal). Consider a slower rate.
               </p>
             )}
             <Separator />

@@ -1,4 +1,10 @@
-import type { Sex } from '@/lib/types'
+import type { Sex, Goal } from '@/lib/types'
+import {
+  computeCalorieTarget,
+  DYNAMIC_ACTIVITY_MODE,
+  type CalculationMode,
+  type CalorieTargetBreakdown,
+} from '@/lib/calc/calorie-target'
 
 // ---------- pure calculation functions ----------
 // These trust their inputs. Call calculateDailyTargets() for safe end-to-end use.
@@ -17,6 +23,12 @@ export function calculateBMR(params: {
   return sex === 'male' ? base + 5 : base - 161
 }
 
+/**
+ * @deprecated Legacy TDEE = BMR × activity multiplier. This bakes an assumed
+ * amount of exercise into maintenance and, combined with logging steps/workouts
+ * separately, double-counts activity. Prefer the dynamic model in
+ * `@/lib/calc/calorie-target`. Retained for STATIC_ACTIVITY_MODE / back-compat.
+ */
 export function calculateTDEE(bmr: number, activityMultiplier: number): number {
   if (!bmr || !activityMultiplier) {
     throw new Error(`calculateTDEE: invalid inputs (bmr=${bmr}, multiplier=${activityMultiplier})`)
@@ -24,6 +36,11 @@ export function calculateTDEE(bmr: number, activityMultiplier: number): number {
   return bmr * activityMultiplier
 }
 
+/**
+ * @deprecated Thin wrapper over the legacy static model. Prefer
+ * `computeCalorieTarget` from `@/lib/calc/calorie-target`, which returns a full
+ * transparent breakdown and a `minimumApplied` flag instead of a boolean.
+ */
 export function calculateDailyTarget(params: {
   tdee: number
   weekly_loss_kg: number
@@ -70,17 +87,38 @@ export interface TDEERawInputs {
   weight_kg: number | string | null | undefined
   activity_multiplier: number | string | null | undefined
   weekly_loss_kg: number | string | null | undefined
+  /** Goal direction. Defaults to 'lose'. Drives whether the weekly rate is a
+   *  deficit ('lose'), a surplus ('gain'), or ignored ('maintain'). */
+  goal?: Goal | null | undefined
+  /**
+   * Calculation mode. Defaults to DYNAMIC (sedentary baseline + tracked
+   * activity). Pass STATIC to use the legacy activity multiplier without adding
+   * logged activity.
+   */
+  mode?: CalculationMode
+  /**
+   * DYNAMIC mode only: the day's estimated step / workout calories. Omit (or
+   * leave 0) to get the zero-activity baseline target — e.g. the Settings
+   * preview or a day with no logged activity.
+   */
+  estimated_step_calories?: number | null
+  estimated_workout_calories?: number | null
 }
 
 export interface TDEEResult {
   bmr: number
+  /** Daily maintenance (kcal). In DYNAMIC mode this is the sedentary baseline
+   *  plus the day's confidence-adjusted activity; in STATIC mode, BMR × multiplier. */
   tdee: number
   target: number
+  /** True when the safe-minimum guardrail raised the target. */
   floorHit: boolean
   protein_g: number
   fat_g: number
   carbs_g: number
   weight_kg: number
+  /** Full transparent calorie breakdown (unrounded) for UI disclosure. */
+  breakdown: CalorieTargetBreakdown
 }
 
 export type TDEEOutcome =
@@ -93,6 +131,7 @@ export type TDEEOutcome =
  * instead of throwing or producing garbage values.
  */
 export function calculateDailyTargets(inputs: TDEERawInputs): TDEEOutcome {
+  const mode = inputs.mode ?? DYNAMIC_ACTIVITY_MODE
   const missing: string[] = []
 
   if (!inputs.sex) missing.push('sex')
@@ -104,8 +143,12 @@ export function calculateDailyTargets(inputs: TDEERawInputs): TDEEOutcome {
   const weight = Number(inputs.weight_kg)
   if (!inputs.weight_kg || isNaN(weight) || weight <= 0) missing.push('current weight')
 
+  // The activity multiplier is only required by the legacy STATIC model. The
+  // DYNAMIC model derives maintenance from a sedentary baseline plus tracked
+  // activity, so a multiplier is not needed there.
   const multiplier = Number(inputs.activity_multiplier)
-  if (!inputs.activity_multiplier || isNaN(multiplier) || multiplier <= 0) missing.push('activity level')
+  const multiplierValid = !!inputs.activity_multiplier && !isNaN(multiplier) && multiplier > 0
+  if (mode === 'STATIC_ACTIVITY_MODE' && !multiplierValid) missing.push('activity level')
 
   if (missing.length > 0) return { ok: false, missing }
 
@@ -115,21 +158,33 @@ export function calculateDailyTargets(inputs: TDEERawInputs): TDEEOutcome {
   const weeklyLoss = Number(inputs.weekly_loss_kg) || 0.5
 
   const bmr = calculateBMR({ weight_kg: weight, height_cm: height, age, sex: inputs.sex! })
-  const tdee = calculateTDEE(bmr, multiplier)
-  const { target, floorHit } = calculateDailyTarget({ tdee, weekly_loss_kg: weeklyLoss, bmr, sex: inputs.sex! })
+
+  const breakdown = computeCalorieTarget({
+    sex: inputs.sex!,
+    bmr,
+    weeklyLossKg: weeklyLoss,
+    goal: inputs.goal ?? 'lose',
+    mode,
+    activityMultiplier: multiplierValid ? multiplier : undefined,
+    estimatedStepCalories: inputs.estimated_step_calories,
+    estimatedWorkoutCalories: inputs.estimated_workout_calories,
+  })
+
+  const target = Math.round(breakdown.finalCalorieTarget)
   const { protein_g, fat_g, carbs_g } = calculateMacroTargets({ target_calories: target, weight_kg: weight })
 
   return {
     ok: true,
     result: {
       bmr: Math.round(bmr),
-      tdee: Math.round(tdee),
+      tdee: Math.round(breakdown.dailyMaintenance),
       target,
-      floorHit,
+      floorHit: breakdown.minimumApplied,
       protein_g,
       fat_g,
       carbs_g,
       weight_kg: weight,
+      breakdown,
     },
   }
 }

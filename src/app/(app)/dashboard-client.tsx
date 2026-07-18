@@ -107,7 +107,7 @@ export function DashboardClient({
               <CalorieRing
                 remaining={remaining}
                 target={dailyTarget}
-                consumed={net}
+                consumed={caloriesIn}
                 size={220}
               />
             </div>
@@ -125,10 +125,12 @@ export function DashboardClient({
         <div className="grid grid-cols-3 gap-px rounded-xl overflow-hidden border border-border/40 mb-6">
           <StatCell label="In" value={Math.round(caloriesIn)} />
           <StatCell label="Out" value={Math.round(caloriesOut)} center />
+          {/* Activity is credited to the daily target, so "on track" is intake
+              vs. target — not net vs. target (which would count activity twice). */}
           <StatCell
             label="Net"
             value={Math.round(net)}
-            accent={dailyTarget > 0 && net < dailyTarget}
+            accent={dailyTarget > 0 && caloriesIn < dailyTarget}
           />
         </div>
 

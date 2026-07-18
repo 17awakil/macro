@@ -35,7 +35,7 @@ export default async function TrendsPage() {
         .order('logged_at', { ascending: true }),
       supabase
         .from('activity_logs')
-        .select('logged_at, calories_burned')
+        .select('logged_at, activity_type, calories_burned')
         .eq('user_id', user.id)
         .gte('logged_at', cutoffDate)
         .order('logged_at', { ascending: true }),
@@ -55,6 +55,7 @@ export default async function TrendsPage() {
     weight_kg: latestWeight,
     activity_multiplier: p?.activity_multiplier,
     weekly_loss_kg: p?.weekly_loss_kg,
+    goal: p?.goal,
   })
 
   const dailyTarget = outcome.ok ? outcome.result.target : 0
@@ -64,13 +65,14 @@ export default async function TrendsPage() {
     <TrendsClient
       foodLogs={(foodRaw ?? []) as { logged_at: string; calories: number; protein_g: number }[]}
       activityLogs={
-        (activityRaw ?? []) as { logged_at: string; calories_burned: number }[]
+        (activityRaw ?? []) as { logged_at: string; activity_type: string; calories_burned: number }[]
       }
       weightLogs={
         (weightLogs ?? []) as { logged_at: string; weight_kg: number }[]
       }
       dailyTarget={dailyTarget}
       proteinTarget={proteinTarget}
+      goal={p?.goal ?? 'lose'}
       tz={tz}
       today={todayStr}
     />

@@ -34,8 +34,15 @@ export function calculateActivityCalories(
   return Math.round(met * weight_kg * (duration_min / 60))
 }
 
+/**
+ * Steps the sedentary (BMR × 1.2) baseline already accounts for. Only steps
+ * ABOVE this count are credited as extra burn, so ordinary daily movement that
+ * the baseline already assumes isn't counted twice. Tunable in one place.
+ */
+export const SEDENTARY_STEP_BASELINE = 3000
+
 export function calculateStepCalories(steps: number, weight_kg: number): number {
-  const activeSteps = Math.max(0, steps - 3000)
+  const activeSteps = Math.max(0, steps - SEDENTARY_STEP_BASELINE)
   return Math.round(activeSteps * 0.04 * (weight_kg / 70))
 }
 

@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { logWeight } from '@/app/actions/weight-log'
 import { toast } from 'sonner'
-import type { Profile, WeightLog } from '@/lib/types'
+import type { Profile, WeightLog, Goal } from '@/lib/types'
 
 const AMBER = 'oklch(0.78 0.15 75)'
 const RED = 'oklch(0.65 0.22 25)'
@@ -63,12 +63,19 @@ function linearSlope(
 interface Projection {
   weeklyRateKg: number
   projectedDate: Date | null
-  status: 'on_track' | 'slow' | 'gaining' | 'at_goal' | 'no_data'
+  // Goal-relative: on_track = progressing toward goal (or holding steady when
+  // maintaining); stalled = too flat to make progress; wrong_way = moving away
+  // from the goal (or drifting when maintaining).
+  status: 'on_track' | 'stalled' | 'wrong_way' | 'at_goal' | 'no_data'
 }
+
+// kg/wk below which movement is treated as "flat" (noise, not real progress).
+const FLAT_RATE = 0.05
 
 function buildProjection(
   logs: WeightLog[],
   goalWeightKg: number | null,
+  goal: Goal,
 ): Projection {
   if (logs.length < 2) return { weeklyRateKg: 0, projectedDate: null, status: 'no_data' }
 
@@ -84,26 +91,38 @@ function buildProjection(
   if (slopePerDay === null) return { weeklyRateKg: 0, projectedDate: null, status: 'no_data' }
 
   const weeklyRateKg = Math.round(slopePerDay * 7 * 100) / 100
-
   const latestWeight = Number(logs[logs.length - 1].weight_kg)
 
-  if (!goalWeightKg) {
-    const status =
-      weeklyRateKg < -0.05 ? 'on_track' : weeklyRateKg > 0.05 ? 'gaining' : 'slow'
+  // Maintaining has no target weight to reach — success is simply holding steady.
+  if (goal === 'maintain') {
+    const status = Math.abs(weeklyRateKg) <= FLAT_RATE * 2 ? 'on_track' : 'wrong_way'
     return { weeklyRateKg, projectedDate: null, status }
   }
 
-  if (latestWeight <= goalWeightKg) {
+  // Desired direction of travel: down for a cut, up for a bulk.
+  const dir = goal === 'gain' ? 1 : -1
+  const towardRate = weeklyRateKg * dir // > 0 means moving toward the goal
+
+  // Reached the goal weight in the desired direction?
+  if (goalWeightKg != null && (goalWeightKg - latestWeight) * dir <= 0) {
     return { weeklyRateKg, projectedDate: null, status: 'at_goal' }
   }
 
-  if (weeklyRateKg >= -0.05) {
-    const status = weeklyRateKg > 0.05 ? 'gaining' : 'slow'
-    return { weeklyRateKg, projectedDate: null, status }
+  // Not meaningfully moving toward the goal.
+  if (towardRate <= FLAT_RATE) {
+    return {
+      weeklyRateKg,
+      projectedDate: null,
+      status: towardRate < -FLAT_RATE ? 'wrong_way' : 'stalled',
+    }
   }
 
-  const weeksNeeded = (latestWeight - goalWeightKg) / Math.abs(weeklyRateKg)
-  const projectedDate = addWeeks(new Date(), weeksNeeded)
+  // Moving toward the goal — project a date if a target weight is set.
+  let projectedDate: Date | null = null
+  if (goalWeightKg != null) {
+    const weeksNeeded = Math.abs(goalWeightKg - latestWeight) / Math.abs(weeklyRateKg)
+    projectedDate = addWeeks(new Date(), weeksNeeded)
+  }
 
   return { weeklyRateKg, projectedDate, status: 'on_track' }
 }
@@ -134,6 +153,7 @@ export function WeightClient({
   const [isPending, startTransition] = useTransition()
 
   const goalWeight = profile?.goal_weight_kg ? Number(profile.goal_weight_kg) : null
+  const goal: Goal = profile?.goal ?? 'lose'
 
   // 7-day moving average over all logs
   const maAll = useMemo(() => movingAverage(logs, 7), [logs])
@@ -215,8 +235,8 @@ export function WeightClient({
     maAll.length > 0 ? maAll[maAll.length - 1].ma : null
 
   const projection = useMemo(
-    () => buildProjection(logs, goalWeight),
-    [logs, goalWeight],
+    () => buildProjection(logs, goalWeight, goal),
+    [logs, goalWeight, goal],
   )
 
   async function handleLog() {
@@ -409,7 +429,7 @@ export function WeightClient({
       )}
 
       {/* Projection card */}
-      {logs.length >= 2 && <ProjectionCard projection={projection} goalWeight={goalWeight} />}
+      {logs.length >= 2 && <ProjectionCard projection={projection} goalWeight={goalWeight} goal={goal} />}
     </div>
   )
 }
@@ -450,9 +470,11 @@ function StatCell({
 function ProjectionCard({
   projection,
   goalWeight,
+  goal,
 }: {
   projection: Projection
   goalWeight: number | null
+  goal: Goal
 }) {
   const { status, weeklyRateKg, projectedDate } = projection
 
@@ -467,36 +489,52 @@ function ProjectionCard({
   }
 
   const rateLabel = `${weeklyRateKg > 0 ? '+' : ''}${weeklyRateKg} kg/wk`
+  const gaining = goal === 'gain'
+  const maintaining = goal === 'maintain'
 
   if (status === 'at_goal') {
+    const Icon = gaining ? TrendingUp : TrendingDown
     return (
       <div
         className="rounded-xl border px-4 py-4 flex items-start gap-3"
         style={{ borderColor: `${AMBER}40`, backgroundColor: `${AMBER}08` }}
       >
-        <TrendingDown className="size-5 mt-0.5 shrink-0" style={{ color: AMBER }} />
+        <Icon className="size-5 mt-0.5 shrink-0" style={{ color: AMBER }} />
         <div>
           <p className="font-medium text-sm">You&apos;ve reached your goal weight!</p>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Current pace: {rateLabel}
-          </p>
+          <p className="text-xs text-muted-foreground mt-0.5">Current pace: {rateLabel}</p>
         </div>
       </div>
     )
   }
 
-  if (status === 'gaining') {
+  if (status === 'wrong_way') {
+    const Icon = maintaining
+      ? weeklyRateKg > 0
+        ? TrendingUp
+        : TrendingDown
+      : gaining
+        ? TrendingDown
+        : TrendingUp
+    const title = maintaining
+      ? 'Drifting off maintenance'
+      : gaining
+        ? 'Not gaining yet'
+        : 'Trending in the wrong direction'
+    const body = maintaining
+      ? `You're averaging ${rateLabel} — drifting from your maintenance weight.`
+      : gaining
+        ? `You're averaging ${rateLabel}. You're not in a surplus — add calories to build muscle.`
+        : `You're averaging ${rateLabel}. Review your food log and check your deficit.`
     return (
       <div
         className="rounded-xl border px-4 py-4 flex items-start gap-3"
         style={{ borderColor: `${RED}40`, backgroundColor: `${RED}08` }}
       >
-        <TrendingUp className="size-5 mt-0.5 shrink-0" style={{ color: RED }} />
+        <Icon className="size-5 mt-0.5 shrink-0" style={{ color: RED }} />
         <div>
-          <p className="font-medium text-sm">Trending in the wrong direction</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            You&apos;re averaging {rateLabel}. Review your food log and check your deficit.
-          </p>
+          <p className="font-medium text-sm">{title}</p>
+          <p className="text-xs text-muted-foreground mt-1">{body}</p>
           <Link href="/settings">
             <Button size="sm" variant="outline" className="mt-3 h-7 text-xs">
               Adjust target
@@ -507,16 +545,17 @@ function ProjectionCard({
     )
   }
 
-  if (status === 'slow') {
+  if (status === 'stalled') {
+    const title = gaining ? 'Gains have stalled' : 'Your pace has slowed'
+    const body = gaining
+      ? `Averaging ${rateLabel} over the last few weeks. Consider a slightly bigger surplus or check that your logging is accurate.`
+      : `Averaging ${rateLabel} over the last few weeks. Consider tightening your deficit or checking that your food logging is accurate.`
     return (
       <div className="rounded-xl border border-border/50 bg-card px-4 py-4 flex items-start gap-3">
         <Minus className="size-5 mt-0.5 shrink-0 text-muted-foreground" />
         <div>
-          <p className="font-medium text-sm">Your pace has slowed</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            Averaging {rateLabel} over the last few weeks. Consider tightening your deficit
-            or checking that your food logging is accurate.
-          </p>
+          <p className="font-medium text-sm">{title}</p>
+          <p className="text-xs text-muted-foreground mt-1">{body}</p>
           <Link href="/settings">
             <Button size="sm" variant="outline" className="mt-3 h-7 text-xs">
               Adjust target
@@ -528,41 +567,44 @@ function ProjectionCard({
   }
 
   // on_track
+  const Icon = maintaining ? Minus : gaining ? TrendingUp : TrendingDown
   return (
     <div
       className="rounded-xl border px-4 py-4"
       style={{ borderColor: `${AMBER}40`, backgroundColor: `${AMBER}08` }}
     >
       <div className="flex items-start gap-3">
-        <TrendingDown className="size-5 mt-0.5 shrink-0" style={{ color: AMBER }} />
+        <Icon className="size-5 mt-0.5 shrink-0" style={{ color: AMBER }} />
         <div className="flex-1">
-          <p className="font-medium text-sm">On track</p>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Averaging {rateLabel}
-          </p>
+          <p className="font-medium text-sm">{maintaining ? 'Holding steady' : 'On track'}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">Averaging {rateLabel}</p>
         </div>
         <span className="font-mono font-bold text-sm" style={{ color: AMBER }}>
           {rateLabel}
         </span>
       </div>
 
-      {projectedDate && goalWeight != null && (
+      {maintaining ? (
+        <p className="text-xs text-muted-foreground mt-3">
+          Staying within your maintenance range — nice and stable.
+        </p>
+      ) : projectedDate && goalWeight != null ? (
         <div className="mt-3 pt-3 border-t border-border/30">
           <p className="text-xs text-muted-foreground">Projected to reach</p>
           <p className="font-mono font-bold text-base mt-0.5" style={{ color: AMBER }}>
             {goalWeight} kg &nbsp;·&nbsp; {format(projectedDate, 'MMM d, yyyy')}
           </p>
         </div>
-      )}
-
-      {!goalWeight && (
-        <p className="text-xs text-muted-foreground mt-3">
-          Set a goal weight in{' '}
-          <Link href="/settings" className="underline underline-offset-2">
-            Settings
-          </Link>{' '}
-          to see your projected date.
-        </p>
+      ) : (
+        !goalWeight && (
+          <p className="text-xs text-muted-foreground mt-3">
+            Set a goal weight in{' '}
+            <Link href="/settings" className="underline underline-offset-2">
+              Settings
+            </Link>{' '}
+            to see your projected date.
+          </p>
+        )
       )}
     </div>
   )

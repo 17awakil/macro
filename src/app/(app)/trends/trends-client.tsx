@@ -16,6 +16,19 @@ import {
   LabelList,
 } from 'recharts'
 import { format, parseISO } from 'date-fns'
+import { CALORIE_TARGET_CONSTANTS } from '@/lib/calc/calorie-target'
+import type { Goal } from '@/lib/types'
+
+// kcal band around target that still counts as "on plan" when maintaining.
+const MAINTAIN_TOLERANCE = 150
+
+// delta = net − target. Whether a day's delta is on-plan depends on the goal:
+// losing wants to be at/under target, gaining at/over, maintaining near it.
+function deltaOnPlan(delta: number, goal: Goal): boolean {
+  if (goal === 'gain') return delta >= 0
+  if (goal === 'maintain') return Math.abs(delta) <= MAINTAIN_TOLERANCE
+  return delta <= 0
+}
 
 // Local YYYY-MM-DD for an instant in the given tz. Defined here (not imported
 // from @/lib/date) because that module pulls in next/headers, which can't be
@@ -49,6 +62,7 @@ interface FoodLog {
 
 interface ActivityLog {
   logged_at: string
+  activity_type: string
   calories_burned: number
 }
 
@@ -77,6 +91,7 @@ interface TrendsClientProps {
   weightLogs: WeightLog[]
   dailyTarget: number
   proteinTarget: number
+  goal: Goal
   tz: string | null
   today: string
 }
@@ -114,6 +129,7 @@ export function TrendsClient({
   weightLogs,
   dailyTarget,
   proteinTarget,
+  goal,
   tz,
   today,
 }: TrendsClientProps) {
@@ -132,11 +148,18 @@ export function TrendsClient({
       })
     }
 
+    // Credit activity the same way the Today dashboard does: discount steps and
+    // workouts by their confidence factors so a day's deficit reads identically
+    // on both screens (single-counted, never raw here + adjusted there).
     const activityByDate = new Map<string, number>()
     for (const log of activityLogs) {
+      const factor =
+        log.activity_type === 'steps'
+          ? CALORIE_TARGET_CONSTANTS.STEP_CONFIDENCE_FACTOR
+          : CALORIE_TARGET_CONSTANTS.WORKOUT_CONFIDENCE_FACTOR
       activityByDate.set(
         log.logged_at,
-        (activityByDate.get(log.logged_at) ?? 0) + Number(log.calories_burned),
+        (activityByDate.get(log.logged_at) ?? 0) + Number(log.calories_burned) * factor,
       )
     }
 
@@ -194,8 +217,10 @@ export function TrendsClient({
     const logged = data.filter((d) => d.hasData)
     if (logged.length === 0) return null
     const avgNet = logged.reduce((s, d) => s + (d.net ?? 0), 0) / logged.length
-    const avgDeficit = dailyTarget > 0 ? dailyTarget - avgNet : 0
-    const projWeeklyLoss = (avgDeficit * 7) / 7700
+    // Signed daily gap: net − target. Negative = deficit (losing), positive = surplus (gaining).
+    const avgDelta = dailyTarget > 0 ? avgNet - dailyTarget : 0
+    // Projected weekly weight change (kg): negative = loss, positive = gain.
+    const projWeeklyChange = (avgDelta * 7) / 7700
 
     let streak = 0
     for (let i = data.length - 1; i >= 0; i--) {
@@ -213,8 +238,8 @@ export function TrendsClient({
 
     return {
       daysLogged: logged.length,
-      avgDeficit: Math.round(avgDeficit),
-      projWeeklyLoss: Math.round(projWeeklyLoss * 100) / 100,
+      avgDelta: Math.round(avgDelta),
+      projWeeklyChange: Math.round(projWeeklyChange * 100) / 100,
       streak,
       proteinHitRate,
     }
@@ -253,18 +278,46 @@ export function TrendsClient({
         <div className="grid grid-cols-4 gap-px rounded-xl overflow-hidden border border-border/40 mb-6">
           <StatCell label="Logged" value={`${stats.daysLogged}d`} />
           <StatCell label="Streak" value={`${stats.streak}d`} center />
-          <StatCell
-            label="Avg deficit"
-            value={`${stats.avgDeficit > 0 ? stats.avgDeficit : 0}`}
-            unit="kcal"
-            center
-            accent={stats.avgDeficit > 0}
-          />
-          <StatCell
-            label="Proj loss"
-            value={stats.projWeeklyLoss > 0 ? `${stats.projWeeklyLoss}` : '—'}
-            unit={stats.projWeeklyLoss > 0 ? 'kg/wk' : ''}
-          />
+          {goal === 'gain' ? (
+            <StatCell
+              label="Avg surplus"
+              value={`${stats.avgDelta > 0 ? stats.avgDelta : 0}`}
+              unit="kcal"
+              center
+              accent={stats.avgDelta > 0}
+            />
+          ) : goal === 'maintain' ? (
+            <StatCell
+              label="Avg drift"
+              value={`${stats.avgDelta > 0 ? '+' : ''}${stats.avgDelta}`}
+              unit="kcal"
+              center
+              accent={Math.abs(stats.avgDelta) <= MAINTAIN_TOLERANCE}
+            />
+          ) : (
+            <StatCell
+              label="Avg deficit"
+              value={`${stats.avgDelta < 0 ? -stats.avgDelta : 0}`}
+              unit="kcal"
+              center
+              accent={stats.avgDelta < 0}
+            />
+          )}
+          {goal === 'maintain' ? (
+            <StatCell label="Proj change" value="—" unit="" />
+          ) : goal === 'gain' ? (
+            <StatCell
+              label="Proj gain"
+              value={stats.projWeeklyChange > 0 ? `${stats.projWeeklyChange}` : '—'}
+              unit={stats.projWeeklyChange > 0 ? 'kg/wk' : ''}
+            />
+          ) : (
+            <StatCell
+              label="Proj loss"
+              value={stats.projWeeklyChange < 0 ? `${-stats.projWeeklyChange}` : '—'}
+              unit={stats.projWeeklyChange < 0 ? 'kg/wk' : ''}
+            />
+          )}
         </div>
       ) : (
         <div className="rounded-xl border border-dashed border-border/40 py-6 text-center mb-6">
@@ -274,8 +327,18 @@ export function TrendsClient({
 
       {/* Net Calories chart */}
       <ChartSection
-        title="Deficit / Surplus"
-        subtitle={dailyTarget > 0 ? `target ${Math.round(dailyTarget)} kcal · amber = deficit, red = surplus` : undefined}
+        title={goal === 'maintain' ? 'Around target' : 'Deficit / Surplus'}
+        subtitle={
+          dailyTarget > 0
+            ? `target ${Math.round(dailyTarget)} kcal · ${
+                goal === 'gain'
+                  ? 'amber = at/over target, red = under'
+                  : goal === 'maintain'
+                    ? 'amber = near target, red = off'
+                    : 'amber = at/under target, red = over'
+              }`
+            : undefined
+        }
       >
         {hasCalData ? (
           <ResponsiveContainer width="100%" height={200}>
@@ -298,7 +361,7 @@ export function TrendsClient({
               {/* Zero line = your calorie target */}
               <ReferenceLine y={0} stroke="oklch(1 0 0 / 25%)" strokeWidth={1} />
               <Tooltip
-                content={<DeltaTooltip target={dailyTarget} />}
+                content={<DeltaTooltip target={dailyTarget} goal={goal} />}
                 cursor={{ fill: 'oklch(1 0 0 / 4%)' }}
               />
               <Bar dataKey="delta" maxBarSize={28} radius={[2, 2, 0, 0]}>
@@ -308,14 +371,14 @@ export function TrendsClient({
                     fill={
                       !entry.hasData
                         ? 'transparent'
-                        : (entry.delta ?? 0) <= 0
+                        : deltaOnPlan(entry.delta ?? 0, goal)
                           ? AMBER
                           : RED
                     }
                   />
                 ))}
                 {days === 7 && (
-                  <LabelList content={<DeltaBarLabel />} />
+                  <LabelList content={<DeltaBarLabel goal={goal} />} />
                 )}
               </Bar>
             </BarChart>
@@ -518,8 +581,9 @@ function DeltaBarLabel(props: {
   width?: number
   height?: number
   value?: number
+  goal?: Goal
 }) {
-  const { x = 0, y = 0, width = 0, height = 0, value } = props
+  const { x = 0, y = 0, width = 0, height = 0, value, goal = 'lose' } = props
   if (value === null || value === undefined) return null
   const isSurplus = value > 0
   const cx = x + width / 2
@@ -527,7 +591,13 @@ function DeltaBarLabel(props: {
   // deficit (negative): bar goes down, label below
   const cy = isSurplus ? y - 5 : y + height + 11
   return (
-    <text x={cx} y={cy} textAnchor="middle" fontSize={9} fill={isSurplus ? RED : AMBER}>
+    <text
+      x={cx}
+      y={cy}
+      textAnchor="middle"
+      fontSize={9}
+      fill={deltaOnPlan(value, goal) ? AMBER : RED}
+    >
       {isSurplus ? `+${value}` : `${value}`}
     </text>
   )
@@ -541,20 +611,32 @@ interface TooltipProps {
   label?: string
 }
 
-function DeltaTooltip({ active, payload, label, target }: TooltipProps & { target: number }) {
+function DeltaTooltip({
+  active,
+  payload,
+  label,
+  target,
+  goal,
+}: TooltipProps & { target: number; goal: Goal }) {
   if (!active || !payload?.length) return null
   const delta = payload.find((p) => p.dataKey === 'delta')?.value
   if (delta === null || delta === undefined) return null
   const isSurplus = delta > 0
+  const onPlan = deltaOnPlan(delta, goal)
+  const caption = isSurplus
+    ? goal === 'maintain' && onPlan
+      ? 'surplus — near target'
+      : 'surplus — over target'
+    : goal === 'maintain' && onPlan
+      ? 'deficit — near target'
+      : 'deficit — under target'
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-lg">
       <p className="text-muted-foreground mb-1">{label}</p>
-      <p className="font-mono font-bold" style={{ color: isSurplus ? RED : AMBER }}>
+      <p className="font-mono font-bold" style={{ color: onPlan ? AMBER : RED }}>
         {isSurplus ? `+${Math.round(delta)}` : Math.round(delta)} kcal
       </p>
-      <p className="text-muted-foreground mt-0.5">
-        {isSurplus ? 'surplus — over target' : 'deficit — under target'}
-      </p>
+      <p className="text-muted-foreground mt-0.5">{caption}</p>
       {target > 0 && (
         <p className="text-muted-foreground/60 mt-0.5">target {Math.round(target)} kcal</p>
       )}

@@ -36,7 +36,7 @@ export default async function TodayPage({
         .limit(1),
       supabase
         .from('activity_logs')
-        .select('calories_burned')
+        .select('activity_type, calories_burned')
         .eq('user_id', user.id)
         .eq('logged_at', selectedDate),
       supabase
@@ -48,10 +48,18 @@ export default async function TodayPage({
 
   const p = profile as Profile | null
   const latestWeight = (weightLogs as WeightLog[] | null)?.[0]?.weight_kg ?? null
-  const caloriesOut = ((activityLogs as { calories_burned: number }[] | null) ?? []).reduce(
-    (sum, a) => sum + Number(a.calories_burned),
-    0,
-  )
+
+  // Split the day's activity into steps vs. workouts so the dynamic model can
+  // apply its per-source confidence factors. Activity is counted exactly ONCE
+  // here — it feeds the daily target and is NOT also subtracted from intake.
+  const acts = (activityLogs as { activity_type: string; calories_burned: number }[] | null) ?? []
+  const stepCalories = acts
+    .filter((a) => a.activity_type === 'steps')
+    .reduce((sum, a) => sum + Number(a.calories_burned), 0)
+  const workoutCalories = acts
+    .filter((a) => a.activity_type !== 'steps')
+    .reduce((sum, a) => sum + Number(a.calories_burned), 0)
+  const caloriesOut = stepCalories + workoutCalories
 
   const outcome = calculateDailyTargets({
     sex: p?.sex,
@@ -60,6 +68,9 @@ export default async function TodayPage({
     weight_kg: latestWeight,
     activity_multiplier: p?.activity_multiplier,
     weekly_loss_kg: p?.weekly_loss_kg,
+    goal: p?.goal,
+    estimated_step_calories: stepCalories,
+    estimated_workout_calories: workoutCalories,
   })
 
   // Sign photo paths (private bucket) so the client can render thumbnails.
@@ -87,7 +98,7 @@ export default async function TodayPage({
     <DashboardClient
       savedMeals={(savedMeals as SavedMeal[]) ?? []}
       logs={summary.logs}
-      remaining={calculateRemainingCalories(dailyTarget, summary.calories_in - caloriesOut)}
+      remaining={calculateRemainingCalories(dailyTarget, summary.calories_in)}
       dailyTarget={dailyTarget}
       caloriesIn={summary.calories_in}
       caloriesOut={caloriesOut}
