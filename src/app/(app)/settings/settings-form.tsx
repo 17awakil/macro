@@ -352,6 +352,26 @@ export function SettingsForm({
                 ))}
               </SelectContent>
             </Select>
+            {form.activity_multiplier !== '1.2' ? (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-500/90 space-y-1.5">
+                <p className="font-medium">Heads up: this may double-count exercise</p>
+                <p className="text-amber-500/80">
+                  This level already builds workouts into your daily target. If you also log gym
+                  sessions or walks on the Activity tab, those calories get added back a second
+                  time — inflating your budget and slowing weight loss on active days.
+                </p>
+                <p className="text-amber-500/80">
+                  For a schedule that swings between active and sedentary days, set this to{' '}
+                  <span className="font-medium">Sedentary</span> and log all your activity instead —
+                  then each day&apos;s target reflects what you actually did.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Your target assumes no exercise — log gym sessions, walks, and steps on the Activity
+                tab and they&apos;ll be added to each day&apos;s budget.
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
