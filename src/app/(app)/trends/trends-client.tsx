@@ -78,7 +78,7 @@ interface DayPoint {
   calories_in: number
   calories_out: number
   net: number | null
-  delta: number | null  // dailyTarget - net; positive = deficit (good), negative = surplus (bad)
+  delta: number | null  // net − maintenance; negative = real deficit, positive = real surplus
   protein_g: number | null
   weight_kg: number | null
   trend: number | null
@@ -89,7 +89,7 @@ interface TrendsClientProps {
   foodLogs: FoodLog[]
   activityLogs: ActivityLog[]
   weightLogs: WeightLog[]
-  dailyTarget: number
+  maintenanceKcal: number
   proteinTarget: number
   goal: Goal
   tz: string | null
@@ -127,7 +127,7 @@ export function TrendsClient({
   foodLogs,
   activityLogs,
   weightLogs,
-  dailyTarget,
+  maintenanceKcal,
   proteinTarget,
   goal,
   tz,
@@ -202,25 +202,42 @@ export function TrendsClient({
 
     return points.map((p) => ({
       ...p,
+      // Real daily energy balance: intake − expenditure = net − maintenance.
+      // (net already nets out activity, and expenditure = maintenance + activity,
+      // so intake − expenditure reduces to net − sedentary maintenance.)
       delta:
-        p.hasData && dailyTarget > 0
-          ? Math.round((p.net ?? 0) - dailyTarget)
+        p.hasData && maintenanceKcal > 0
+          ? Math.round((p.net ?? 0) - maintenanceKcal)
           : null,
       trend:
         trendFn !== null && weightPoints.length >= 2
           ? Math.round(trendFn(p.index) * 10) / 10
           : null,
     }))
-  }, [foodLogs, activityLogs, weightLogs, days, tz, today, dailyTarget])
+  }, [foodLogs, activityLogs, weightLogs, days, tz, today, maintenanceKcal])
 
   const stats = useMemo(() => {
     const logged = data.filter((d) => d.hasData)
     if (logged.length === 0) return null
     const avgNet = logged.reduce((s, d) => s + (d.net ?? 0), 0) / logged.length
-    // Signed daily gap: net − target. Negative = deficit (losing), positive = surplus (gaining).
-    const avgDelta = dailyTarget > 0 ? avgNet - dailyTarget : 0
+    // Signed daily energy balance vs maintenance. Negative = deficit (losing),
+    // positive = surplus (gaining). Independent of the target's built-in deficit.
+    const avgDelta = maintenanceKcal > 0 ? avgNet - maintenanceKcal : 0
     // Projected weekly weight change (kg): negative = loss, positive = gain.
     const projWeeklyChange = (avgDelta * 7) / 7700
+
+    // Cumulative energy balance across the logged days in this window.
+    // Sum of (net − maintenance): negative = net deficit, positive = net surplus.
+    const cumulativeDelta = maintenanceKcal > 0 ? logged.reduce((s, d) => s + (d.delta ?? 0), 0) : 0
+    // What that energy balance predicts you should have lost/gained (kg).
+    const expectedChangeKg = cumulativeDelta / 7700
+    // What the scale actually shows over the window, read from the weight trend
+    // line endpoints (smooths out day-to-day water-weight noise).
+    const trended = data.filter((d) => d.trend !== null)
+    const actualChangeKg =
+      trended.length >= 2
+        ? (trended[trended.length - 1].trend as number) - (trended[0].trend as number)
+        : null
 
     let streak = 0
     for (let i = data.length - 1; i >= 0; i--) {
@@ -240,10 +257,15 @@ export function TrendsClient({
       daysLogged: logged.length,
       avgDelta: Math.round(avgDelta),
       projWeeklyChange: Math.round(projWeeklyChange * 100) / 100,
+      cumulativeDelta: Math.round(cumulativeDelta),
+      expectedChangeKg: Math.round(expectedChangeKg * 100) / 100,
+      actualChangeKg: actualChangeKg !== null ? Math.round(actualChangeKg * 100) / 100 : null,
       streak,
       proteinHitRate,
     }
-  }, [data, dailyTarget, proteinTarget])
+  }, [data, maintenanceKcal, proteinTarget])
+
+  const windowLabel = RANGES.find((r) => r.days === days)?.label ?? `${days}D`
 
   const hasCalData = data.some((d) => d.hasData)
   const hasWeightData = data.some((d) => d.weight_kg !== null)
@@ -325,17 +347,79 @@ export function TrendsClient({
         </div>
       )}
 
-      {/* Net Calories chart */}
+      {/* Expected weight change from the window's cumulative energy balance */}
+      {stats && maintenanceKcal > 0 && hasCalData && (
+        <div className="rounded-xl border border-border/40 bg-card px-4 py-4 mb-6">
+          <div className="flex items-baseline justify-between mb-1.5">
+            <p className="text-xs text-muted-foreground uppercase tracking-wider">
+              Expected {goal === 'gain' ? 'gain' : goal === 'maintain' ? 'change' : 'loss'} ·{' '}
+              {windowLabel}
+            </p>
+            <span className="text-[10px] text-muted-foreground">
+              {stats.daysLogged} logged {stats.daysLogged === 1 ? 'day' : 'days'}
+            </span>
+          </div>
+          <p
+            className="font-mono font-bold text-3xl tabular-nums leading-none"
+            style={{ color: AMBER }}
+          >
+            {stats.expectedChangeKg > 0 ? '+' : ''}
+            {stats.expectedChangeKg}
+            <span className="text-lg text-muted-foreground"> kg</span>
+          </p>
+          <p className="text-xs text-muted-foreground mt-1.5">
+            from a{' '}
+            <span className="font-medium text-foreground tabular-nums">
+              {Math.abs(stats.cumulativeDelta).toLocaleString()} kcal{' '}
+              {stats.cumulativeDelta < 0
+                ? 'deficit'
+                : stats.cumulativeDelta > 0
+                  ? 'surplus'
+                  : 'balance'}
+            </span>{' '}
+            if everything was logged accurately
+          </p>
+
+          {stats.actualChangeKg !== null && (
+            <>
+              <div className="mt-3 pt-3 border-t border-border/30 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">Actual (from weigh-ins)</span>
+                <span className="font-mono font-bold text-sm tabular-nums">
+                  {stats.actualChangeKg > 0 ? '+' : ''}
+                  {stats.actualChangeKg} kg
+                </span>
+              </div>
+              {days >= 30 &&
+                stats.daysLogged >= 14 &&
+                (Math.abs(stats.actualChangeKg - stats.expectedChangeKg) > 0.7 ? (
+                  <p className="text-[11px] text-muted-foreground/80 mt-2 leading-snug">
+                    Scale and logs differ by{' '}
+                    {Math.abs(
+                      Math.round((stats.actualChangeKg - stats.expectedChangeKg) * 10) / 10,
+                    )}{' '}
+                    kg — likely some under- or over-logging, or short-term water weight.
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-muted-foreground/80 mt-2 leading-snug">
+                    Scale matches your logs — your tracking looks accurate.
+                  </p>
+                ))}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Net Calories chart — real energy balance vs maintenance */}
       <ChartSection
-        title={goal === 'maintain' ? 'Around target' : 'Deficit / Surplus'}
+        title={goal === 'maintain' ? 'Around maintenance' : 'Deficit / Surplus'}
         subtitle={
-          dailyTarget > 0
-            ? `target ${Math.round(dailyTarget)} kcal · ${
+          maintenanceKcal > 0
+            ? `maintenance ${maintenanceKcal} kcal · ${
                 goal === 'gain'
-                  ? 'amber = at/over target, red = under'
+                  ? 'amber = surplus, red = deficit'
                   : goal === 'maintain'
-                    ? 'amber = near target, red = off'
-                    : 'amber = at/under target, red = over'
+                    ? 'amber = near maintenance, red = drifting'
+                    : 'amber = deficit, red = surplus'
               }`
             : undefined
         }
@@ -358,10 +442,10 @@ export function TrendsClient({
                 width={48}
                 tickFormatter={(v: number) => (v > 0 ? `+${v}` : `${v}`)}
               />
-              {/* Zero line = your calorie target */}
+              {/* Zero line = maintenance (TDEE) */}
               <ReferenceLine y={0} stroke="oklch(1 0 0 / 25%)" strokeWidth={1} />
               <Tooltip
-                content={<DeltaTooltip target={dailyTarget} goal={goal} />}
+                content={<DeltaTooltip maintenance={maintenanceKcal} goal={goal} />}
                 cursor={{ fill: 'oklch(1 0 0 / 4%)' }}
               />
               <Bar dataKey="delta" maxBarSize={28} radius={[2, 2, 0, 0]}>
@@ -615,9 +699,9 @@ function DeltaTooltip({
   active,
   payload,
   label,
-  target,
+  maintenance,
   goal,
-}: TooltipProps & { target: number; goal: Goal }) {
+}: TooltipProps & { maintenance: number; goal: Goal }) {
   if (!active || !payload?.length) return null
   const delta = payload.find((p) => p.dataKey === 'delta')?.value
   if (delta === null || delta === undefined) return null
@@ -625,11 +709,11 @@ function DeltaTooltip({
   const onPlan = deltaOnPlan(delta, goal)
   const caption = isSurplus
     ? goal === 'maintain' && onPlan
-      ? 'surplus — near target'
-      : 'surplus — over target'
+      ? 'surplus — near maintenance'
+      : 'surplus — over maintenance'
     : goal === 'maintain' && onPlan
-      ? 'deficit — near target'
-      : 'deficit — under target'
+      ? 'deficit — near maintenance'
+      : 'deficit — under maintenance'
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-lg">
       <p className="text-muted-foreground mb-1">{label}</p>
@@ -637,8 +721,8 @@ function DeltaTooltip({
         {isSurplus ? `+${Math.round(delta)}` : Math.round(delta)} kcal
       </p>
       <p className="text-muted-foreground mt-0.5">{caption}</p>
-      {target > 0 && (
-        <p className="text-muted-foreground/60 mt-0.5">target {Math.round(target)} kcal</p>
+      {maintenance > 0 && (
+        <p className="text-muted-foreground/60 mt-0.5">maintenance {Math.round(maintenance)} kcal</p>
       )}
     </div>
   )

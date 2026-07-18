@@ -58,8 +58,10 @@ export default async function TrendsPage() {
     goal: p?.goal,
   })
 
-  const dailyTarget = outcome.ok ? outcome.result.target : 0
   const proteinTarget = outcome.ok ? outcome.result.protein_g : 0
+  // Sedentary maintenance (BMR × 1.2). Weight change is driven by intake vs.
+  // maintenance — NOT vs. the target, which already embeds the goal's deficit.
+  const maintenanceKcal = outcome.ok ? Math.round(outcome.result.breakdown.sedentaryBaseline) : 0
 
   return (
     <TrendsClient
@@ -70,7 +72,7 @@ export default async function TrendsPage() {
       weightLogs={
         (weightLogs ?? []) as { logged_at: string; weight_kg: number }[]
       }
-      dailyTarget={dailyTarget}
+      maintenanceKcal={maintenanceKcal}
       proteinTarget={proteinTarget}
       goal={p?.goal ?? 'lose'}
       tz={tz}
