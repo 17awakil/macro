@@ -24,6 +24,7 @@ interface ActivityClientProps {
 export function ActivityClient({ activities, presets, weightKg, selectedDate }: ActivityClientProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [selectedPreset, setSelectedPreset] = useState<ActivityPreset | null>(null)
+  const [editActivity, setEditActivity] = useState<ActivityLog | null>(null)
 
   const todayStr = new Date().toLocaleDateString('en-CA')
   const isToday = selectedDate === todayStr
@@ -32,11 +33,19 @@ export function ActivityClient({ activities, presets, weightKg, selectedDate }: 
 
   function openCustom() {
     setSelectedPreset(null)
+    setEditActivity(null)
     setSheetOpen(true)
   }
 
   function openPreset(preset: ActivityPreset) {
+    setEditActivity(null)
     setSelectedPreset(preset)
+    setSheetOpen(true)
+  }
+
+  function openEdit(activity: ActivityLog) {
+    setSelectedPreset(null)
+    setEditActivity(activity)
     setSheetOpen(true)
   }
 
@@ -130,7 +139,7 @@ export function ActivityClient({ activities, presets, weightKg, selectedDate }: 
           ) : (
             <div className="space-y-2">
               {activities.map((a) => (
-                <ActivityCard key={a.id} activity={a} onDelete={handleDelete} />
+                <ActivityCard key={a.id} activity={a} onEdit={openEdit} onDelete={handleDelete} />
               ))}
             </div>
           )}
@@ -151,6 +160,7 @@ export function ActivityClient({ activities, presets, weightKg, selectedDate }: 
         isOpen={sheetOpen}
         onOpenChange={setSheetOpen}
         preset={selectedPreset}
+        editActivity={editActivity}
         weightKg={weightKg}
         logDate={selectedDate}
       />
@@ -193,9 +203,11 @@ function PresetTile({
 
 function ActivityCard({
   activity,
+  onEdit,
   onDelete,
 }: {
   activity: ActivityLog
+  onEdit: (a: ActivityLog) => void
   onDelete: (a: ActivityLog) => void
 }) {
   const label = ACTIVITY_LABELS[activity.activity_type] ?? activity.activity_type
@@ -212,18 +224,28 @@ function ActivityCard({
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border/40 bg-card px-4 py-3">
-      <div className="flex-1 min-w-0">
+      <button
+        type="button"
+        onClick={() => onEdit(activity)}
+        className="flex-1 min-w-0 text-left active:opacity-70 transition-opacity"
+        aria-label="Edit activity"
+      >
         <p className="font-medium text-sm">{label}</p>
         {(meta.length > 0 || activity.note) && (
           <p className="text-xs text-muted-foreground mt-0.5">
             {[...meta, activity.note].filter(Boolean).join(' · ')}
           </p>
         )}
-      </div>
+      </button>
       <div className="flex items-center gap-3 shrink-0">
-        <span className="font-mono font-bold tabular-nums text-sm">
+        <button
+          type="button"
+          onClick={() => onEdit(activity)}
+          className="font-mono font-bold tabular-nums text-sm active:opacity-70 transition-opacity"
+          aria-label="Edit activity"
+        >
           {Math.round(Number(activity.calories_burned))} kcal
-        </span>
+        </button>
         <button
           onClick={() => onDelete(activity)}
           className="text-muted-foreground/50 hover:text-destructive transition-colors p-1"

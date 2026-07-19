@@ -15,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { addActivityLog, deleteActivityLog } from '@/app/actions/activity-log'
+import { addActivityLog, updateActivityLog, deleteActivityLog } from '@/app/actions/activity-log'
 import { toast } from 'sonner'
 import {
   MET_VALUES,
@@ -26,7 +26,7 @@ import {
   formatPace,
   supportsPace,
 } from '@/lib/calc/activity'
-import type { ActivityPreset } from '@/lib/types'
+import type { ActivityPreset, ActivityLog } from '@/lib/types'
 import type { ClaudeActivityResponse } from '@/lib/anthropic/prompts'
 
 const INTENSITY_OPTIONS = [
@@ -72,12 +72,14 @@ export function ActivityLogSheet({
   isOpen,
   onOpenChange,
   preset,
+  editActivity,
   weightKg,
   logDate,
 }: {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
   preset?: ActivityPreset | null
+  editActivity?: ActivityLog | null
   weightKg: number | null
   logDate?: string
 }) {
@@ -122,7 +124,21 @@ export function ActivityLogSheet({
   useEffect(() => {
     if (!isOpen) return
 
-    if (preset) {
+    if (editActivity) {
+      // Prefill from the existing log; keep its stored calories as-is.
+      setForm({
+        activity_type: editActivity.activity_type,
+        duration_min: editActivity.duration_min?.toString() ?? '',
+        distance_km: editActivity.distance_km?.toString() ?? '',
+        steps: editActivity.steps?.toString() ?? '',
+        intensity: editActivity.intensity ?? 'moderate',
+        calories_burned: String(Math.round(Number(editActivity.calories_burned))),
+        note: editActivity.note ?? '',
+      })
+      // Treat the stored value as manual so editing a field doesn't silently
+      // overwrite it; the user can still retype to recalculate.
+      setCaloriesManual(true)
+    } else if (preset) {
       const base: Form = {
         activity_type: preset.activity_type,
         duration_min: preset.default_duration_min?.toString() ?? '60',
@@ -146,7 +162,7 @@ export function ActivityLogSheet({
     setAiError(null)
     setAiForm({ calories: '', note: '' })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, preset])
+  }, [isOpen, preset, editActivity])
 
   // Stop recording when the sheet closes
   useEffect(() => {
@@ -232,22 +248,27 @@ export function ActivityLogSheet({
   async function handleSave() {
     if (!canSave) return
     setSaving(true)
+    const payload = {
+      activity_type: form.activity_type,
+      duration_min: !isSteps && !isCustom && form.duration_min ? parseInt(form.duration_min) : null,
+      distance_km: isPace && form.distance_km ? parseFloat(form.distance_km) : null,
+      steps: isSteps && form.steps ? parseInt(form.steps) : null,
+      calories_burned: calories,
+      intensity: (!isSteps && form.intensity) ? (form.intensity as 'low' | 'moderate' | 'high' | 'very_high') : null,
+      note: form.note.trim() || null,
+    }
+    const label = preset?.label ?? ACTIVITY_LABELS[form.activity_type] ?? form.activity_type
     try {
-      const log = await addActivityLog({
-        activity_type: form.activity_type,
-        duration_min: !isSteps && !isCustom && form.duration_min ? parseInt(form.duration_min) : null,
-        distance_km: isPace && form.distance_km ? parseFloat(form.distance_km) : null,
-        steps: isSteps && form.steps ? parseInt(form.steps) : null,
-        calories_burned: calories,
-        intensity: (!isSteps && form.intensity) ? (form.intensity as 'low' | 'moderate' | 'high' | 'very_high') : null,
-        note: form.note.trim() || null,
-        logged_at: logDate,
-      })
-      const label = preset?.label ?? ACTIVITY_LABELS[form.activity_type] ?? form.activity_type
-      toast.success(`${label} — ${calories} kcal burned`, {
-        duration: 5000,
-        action: { label: 'Undo', onClick: () => deleteActivityLog(log.id) },
-      })
+      if (editActivity) {
+        await updateActivityLog(editActivity.id, payload)
+        toast.success(`Updated — ${label} · ${calories} kcal`)
+      } else {
+        const log = await addActivityLog({ ...payload, logged_at: logDate })
+        toast.success(`${label} — ${calories} kcal burned`, {
+          duration: 5000,
+          action: { label: 'Undo', onClick: () => deleteActivityLog(log.id) },
+        })
+      }
       onOpenChange(false)
     } catch (err) {
       toast.error('Failed to save', { description: String(err) })
@@ -320,7 +341,7 @@ export function ActivityLogSheet({
     setTimeout(() => textAreaRef.current?.focus(), 50)
   }
 
-  const title = preset?.label ?? 'Log activity'
+  const title = editActivity ? 'Edit activity' : preset?.label ?? 'Log activity'
 
   const aiTab = (
     <>
@@ -626,9 +647,13 @@ export function ActivityLogSheet({
         >
           {saving
             ? 'Saving…'
-            : calories > 0
-              ? `Log ${calories} kcal burned`
-              : 'Enter calories to log'}
+            : editActivity
+              ? calories > 0
+                ? `Save changes · ${calories} kcal`
+                : 'Enter calories'
+              : calories > 0
+                ? `Log ${calories} kcal burned`
+                : 'Enter calories to log'}
         </Button>
       </div>
     </>
@@ -641,7 +666,7 @@ export function ActivityLogSheet({
           <SheetTitle className="text-base">{title}</SheetTitle>
         </SheetHeader>
 
-        {preset ? (
+        {preset || editActivity ? (
           <div className="flex-1 overflow-y-auto space-y-4 pt-4 pb-8">{manualForm}</div>
         ) : (
           <Tabs defaultValue="ai" className="flex flex-col flex-1 overflow-hidden mt-3">

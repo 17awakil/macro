@@ -2,13 +2,15 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Settings, Plus, Flame } from 'lucide-react'
+import { Settings, Plus, Flame, ClipboardCheck } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
 import { FoodLogSheet } from '@/components/FoodLogSheet'
 import { DateNav } from '@/components/DateNav'
-import type { FoodLog, SavedMeal, Goal } from '@/lib/types'
+import { ACTIVITY_LABELS, formatPace } from '@/lib/calc/activity'
+import type { FoodLog, SavedMeal, Goal, ActivityLog } from '@/lib/types'
 import type { MacroProgress } from '@/lib/calc/macros'
 
 const AMBER = 'oklch(0.78 0.15 75)'
@@ -21,7 +23,9 @@ interface DashboardClientProps {
   baseTarget: number
   activityCredit: number
   maintenanceKcal: number
+  bmr: number
   goal: Goal
+  activityLogs: ActivityLog[]
   caloriesIn: number
   caloriesOut: number
   proteinProgress: MacroProgress
@@ -39,7 +43,9 @@ export function DashboardClient({
   baseTarget,
   activityCredit,
   maintenanceKcal,
+  bmr,
   goal,
+  activityLogs,
   caloriesIn,
   caloriesOut,
   proteinProgress,
@@ -54,6 +60,94 @@ export function DashboardClient({
 
   const todayStr = new Date().toLocaleDateString('en-CA')
   const isToday = selectedDate === todayStr
+
+  // Plain-text daily summary for pasting into ChatGPT (or anywhere) to validate.
+  function buildSummary(): string {
+    const dateLabel = new Date(selectedDate + 'T12:00:00').toLocaleDateString(undefined, {
+      weekday: 'short',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    })
+    const baseline = Math.round(maintenanceKcal - activityCredit)
+    const deficit = Math.round(maintenanceKcal - dailyTarget) // >0 deficit, <0 surplus
+    const L: string[] = []
+    L.push(`Daily nutrition & activity summary — ${dateLabel}`)
+    L.push('')
+    L.push('TARGETS & ENERGY (app-calculated)')
+    L.push(`- BMR: ${Math.round(bmr)} kcal`)
+    L.push(`- Sedentary baseline (BMR x1.2): ${baseline} kcal`)
+    if (activityCredit > 0) {
+      L.push(
+        `- Activity credit today: +${Math.round(activityCredit)} kcal (confidence-adjusted from ${Math.round(caloriesOut)} kcal burned)`,
+      )
+    }
+    L.push(`- TDEE (maintenance incl. activity): ${Math.round(maintenanceKcal)} kcal`)
+    const goalLine =
+      deficit > 0
+        ? `${goal} — ${deficit} kcal/day deficit`
+        : deficit < 0
+          ? `${goal} — ${Math.abs(deficit)} kcal/day surplus`
+          : `${goal} — eating at maintenance`
+    L.push(`- Goal: ${goalLine}`)
+    L.push(`- Calorie target: ${Math.round(dailyTarget)} kcal`)
+    L.push(
+      `- Macro targets: Protein ${Math.round(proteinProgress.target)} g, Carbs ${Math.round(carbsProgress.target)} g, Fat ${Math.round(fatProgress.target)} g`,
+    )
+    L.push('')
+    L.push(`FOOD LOGGED — ${logs.length} item(s), ${Math.round(caloriesIn)} kcal`)
+    logs.forEach((f, i) => {
+      const time = new Date(f.logged_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      const conf = f.ai_confidence ? `, ${f.ai_confidence} confidence` : ''
+      const fiber = f.fiber_g ? `, fiber ${Math.round(Number(f.fiber_g))}g` : ''
+      L.push(
+        `${i + 1}. ${f.description} — ${Math.round(Number(f.calories))} kcal (P ${Math.round(Number(f.protein_g))}g, C ${Math.round(Number(f.carbs_g))}g, F ${Math.round(Number(f.fat_g))}g${fiber}) [${time}${conf}]`,
+      )
+    })
+    L.push(
+      `Totals: ${Math.round(caloriesIn)} kcal, Protein ${Math.round(proteinProgress.current)} g, Carbs ${Math.round(carbsProgress.current)} g, Fat ${Math.round(fatProgress.current)} g`,
+    )
+    L.push('')
+    L.push(`ACTIVITY LOGGED — ${activityLogs.length} item(s), ${Math.round(caloriesOut)} kcal burned`)
+    activityLogs.forEach((a, i) => {
+      const label = ACTIVITY_LABELS[a.activity_type] ?? a.activity_type
+      const meta: string[] = []
+      if (a.duration_min) meta.push(`${a.duration_min} min`)
+      if (a.distance_km) meta.push(`${a.distance_km} km`)
+      const pace =
+        a.distance_km && a.duration_min
+          ? formatPace(Number(a.distance_km), Number(a.duration_min))
+          : null
+      if (pace) meta.push(pace)
+      if (a.steps) meta.push(`${a.steps.toLocaleString()} steps`)
+      if (a.intensity) meta.push(a.intensity.replace('_', ' '))
+      if (a.note) meta.push(a.note)
+      const metaStr = meta.length ? ` (${meta.join(', ')})` : ''
+      L.push(`${i + 1}. ${label}${metaStr} — ${Math.round(Number(a.calories_burned))} kcal`)
+    })
+    L.push('')
+    L.push('DAY BALANCE')
+    L.push(`- Calories in: ${Math.round(caloriesIn)}`)
+    L.push(`- Calories out (raw): ${Math.round(caloriesOut)}`)
+    L.push(
+      `- vs target (${Math.round(dailyTarget)}): ${targetBalance > 0 ? '+' : ''}${targetBalance} (${targetBalance > 0 ? 'over budget' : targetBalance < 0 ? 'under budget' : 'on target'})`,
+    )
+    L.push(
+      `- vs TDEE (${Math.round(maintenanceKcal)}): ${tdeeBalance > 0 ? '+' : ''}${tdeeBalance} (${tdeeBalance < 0 ? 'real deficit' : tdeeBalance > 0 ? 'real surplus' : 'maintenance'})`,
+    )
+    L.push('')
+    L.push('Please sanity-check these calorie and macro estimates and the assumptions behind them.')
+    return L.join('\n')
+  }
+
+  async function handleCopySummary() {
+    try {
+      await navigator.clipboard.writeText(buildSummary())
+      toast.success('Summary copied — paste into ChatGPT to validate')
+    } catch {
+      toast.error('Could not copy to clipboard')
+    }
+  }
 
   function openAdd() {
     setEditLog(null)
@@ -182,9 +276,21 @@ export function DashboardClient({
 
         {/* Food log for the selected day */}
         <div className="mb-28">
-          <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-3">
-            {isToday ? "Today's log" : 'Log'}
-          </h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+              {isToday ? "Today's log" : 'Log'}
+            </h2>
+            {missingFields.length === 0 && (logs.length > 0 || activityLogs.length > 0) && (
+              <button
+                type="button"
+                onClick={handleCopySummary}
+                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors active:scale-95"
+              >
+                <ClipboardCheck className="size-3.5" />
+                Copy summary
+              </button>
+            )}
+          </div>
           {logs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center">
               <p className="text-muted-foreground text-sm">Nothing logged yet</p>

@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation'
 import { resolveToday, getUserTimeZone } from '@/lib/date'
 import { calculateDailyTargets } from '@/lib/calc/tdee'
 import { calculateRemainingCalories, calculateMacroProgress, getDailySummary } from '@/lib/calc/macros'
-import type { Profile, WeightLog, SavedMeal } from '@/lib/types'
+import type { Profile, WeightLog, SavedMeal, ActivityLog } from '@/lib/types'
 import { DashboardClient } from './dashboard-client'
 
 export default async function TodayPage({
@@ -36,9 +36,10 @@ export default async function TodayPage({
         .limit(1),
       supabase
         .from('activity_logs')
-        .select('activity_type, calories_burned')
+        .select('*')
         .eq('user_id', user.id)
-        .eq('logged_at', selectedDate),
+        .eq('logged_at', selectedDate)
+        .order('created_at', { ascending: true }),
       supabase
         .from('saved_meals')
         .select('*')
@@ -52,7 +53,7 @@ export default async function TodayPage({
   // Split the day's activity into steps vs. workouts so the dynamic model can
   // apply its per-source confidence factors. Activity is counted exactly ONCE
   // here — it feeds the daily target and is NOT also subtracted from intake.
-  const acts = (activityLogs as { activity_type: string; calories_burned: number }[] | null) ?? []
+  const acts = (activityLogs as ActivityLog[] | null) ?? []
   const stepCalories = acts
     .filter((a) => a.activity_type === 'steps')
     .reduce((sum, a) => sum + Number(a.calories_burned), 0)
@@ -117,7 +118,9 @@ export default async function TodayPage({
       baseTarget={baseTarget}
       activityCredit={activityCredit}
       maintenanceKcal={maintenanceKcal}
+      bmr={outcome.ok ? outcome.result.bmr : 0}
       goal={p?.goal ?? 'lose'}
+      activityLogs={acts}
       caloriesIn={summary.calories_in}
       caloriesOut={caloriesOut}
       proteinProgress={calculateMacroProgress(summary.protein_g, macroTargets.protein_g)}

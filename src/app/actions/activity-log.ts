@@ -44,6 +44,32 @@ export async function addActivityLog(data: ActivityLogData) {
   return log as { id: number; calories_burned: number; activity_type: string }
 }
 
+export async function updateActivityLog(id: number, data: ActivityLogData) {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) throw new Error('Not authenticated')
+
+  const { error } = await supabase
+    .from('activity_logs')
+    .update({
+      activity_type: data.activity_type,
+      duration_min: data.duration_min ?? null,
+      distance_km: data.distance_km ?? null,
+      steps: data.steps ?? null,
+      calories_burned: data.calories_burned,
+      intensity: data.intensity ?? null,
+      note: data.note ?? null,
+    })
+    .eq('id', id)
+    .eq('user_id', user.id)
+
+  if (error) throw new Error(error.message)
+  revalidatePath('/')
+  revalidatePath('/activity')
+}
+
 export async function deleteActivityLog(id: number) {
   const supabase = await createClient()
   const {
