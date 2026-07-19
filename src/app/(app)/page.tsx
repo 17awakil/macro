@@ -94,12 +94,25 @@ export default async function TodayPage({
     ? { protein_g: outcome.result.protein_g, fat_g: outcome.result.fat_g, carbs_g: outcome.result.carbs_g }
     : { protein_g: 0, fat_g: 0, carbs_g: 0 }
 
+  // Break the target into its two visible parts so the dashboard can explain it:
+  //   target = base (zero-activity) + today's confidence-adjusted activity credit.
+  // Derive base by subtraction so the shown numbers always sum exactly.
+  const activityCredit = outcome.ok
+    ? Math.round(
+        outcome.result.breakdown.adjustedStepCalories +
+          outcome.result.breakdown.adjustedWorkoutCalories,
+      )
+    : 0
+  const baseTarget = dailyTarget - activityCredit
+
   return (
     <DashboardClient
       savedMeals={(savedMeals as SavedMeal[]) ?? []}
       logs={summary.logs}
       remaining={calculateRemainingCalories(dailyTarget, summary.calories_in)}
       dailyTarget={dailyTarget}
+      baseTarget={baseTarget}
+      activityCredit={activityCredit}
       caloriesIn={summary.calories_in}
       caloriesOut={caloriesOut}
       proteinProgress={calculateMacroProgress(summary.protein_g, macroTargets.protein_g)}

@@ -17,6 +17,8 @@ interface DashboardClientProps {
   logs: FoodLog[]
   remaining: number
   dailyTarget: number
+  baseTarget: number
+  activityCredit: number
   caloriesIn: number
   caloriesOut: number
   proteinProgress: MacroProgress
@@ -31,6 +33,8 @@ export function DashboardClient({
   logs,
   remaining,
   dailyTarget,
+  baseTarget,
+  activityCredit,
   caloriesIn,
   caloriesOut,
   proteinProgress,
@@ -103,7 +107,7 @@ export function DashboardClient({
         ) : (
           <>
             {/* Calorie ring */}
-            <div className="flex justify-center my-4">
+            <div className="flex justify-center mt-4 mb-1">
               <CalorieRing
                 remaining={remaining}
                 target={dailyTarget}
@@ -111,6 +115,25 @@ export function DashboardClient({
                 size={220}
               />
             </div>
+
+            {/* Target breakdown — explains why today's target isn't the base target */}
+            {activityCredit > 0 ? (
+              <div className="text-center mb-4 space-y-0.5">
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  <span className="text-foreground/80">{Math.round(baseTarget)}</span> base
+                  {' + '}
+                  <span style={{ color: AMBER }}>{Math.round(activityCredit)}</span> activity
+                  {' = '}
+                  <span className="text-foreground/80">{Math.round(dailyTarget)}</span> target
+                </p>
+                <p className="text-[10px] text-muted-foreground/60 tabular-nums">
+                  {Math.round(activityCredit)} of {Math.round(caloriesOut)} kcal burned counted
+                  (confidence-adjusted)
+                </p>
+              </div>
+            ) : (
+              <div className="mb-4" />
+            )}
 
             {/* Macro bars */}
             <div className="space-y-3 mb-5">
