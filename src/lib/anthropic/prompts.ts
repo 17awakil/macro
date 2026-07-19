@@ -62,10 +62,11 @@ Rules:
 - If the user states a duration, use it. Otherwise infer a typical duration for the activity and mention the assumption in notes.
 - For running, walking, or cycling, set distance_km when the user mentions a distance.
 - For a step count, set activity_type to "steps", fill the steps field, and only count steps above a 3,000/day baseline toward the burn.
-- Estimate calories_burned from the user's body weight (given below), the activity's typical MET value, and the duration. If no weight is provided, assume an average 70 kg adult and note it.
+- Set met_value: the metabolic-equivalent (MET) for this activity at the described intensity. Reference points: moderate resistance training ≈ 5, heavy/compound lifting ≈ 6, HIIT ≈ 9, casual walk ≈ 3.5, brisk walk ≈ 4.5, moderate run ≈ 8, fast run ≈ 11, moderate cycling ≈ 7.5, casual soccer ≈ 7, competitive soccer ≈ 10.
+- IMPORTANT: The app computes calories_burned itself as met_value × body weight (kg) × duration (hours). Do NOT perform this arithmetic yourself — just choose an accurate met_value and duration. Set calories_burned to your rough estimate as a fallback, but it will normally be recomputed and replaced.
 - Set intensity from the described effort. Leave it null for steps.
-- Round calories_burned to the nearest 5.
 - Keep summary to a short human label, e.g. "Soccer game" or "5 km run".
+- In notes, explain your MET/duration assumptions (e.g. "moderate lifting, 60 min including rest"). Do NOT state a calorie total in notes — the app fills that in.
 - If the description is too vague to estimate, set confidence to "low" and make a best guess.`
 
 export const LOG_ACTIVITY_TOOL = {
@@ -96,9 +97,13 @@ export const LOG_ACTIVITY_TOOL = {
       distance_km: { type: ['number', 'null'] },
       steps: { type: ['number', 'null'] },
       intensity: { type: ['string', 'null'], enum: ['low', 'moderate', 'high', 'very_high', null] },
-      calories_burned: { type: 'number' },
+      met_value: {
+        type: ['number', 'null'],
+        description: 'MET for the activity at the described intensity. The app computes calories from this.',
+      },
+      calories_burned: { type: 'number', description: 'Rough fallback only — the app recomputes from met_value.' },
       confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
-      notes: { type: 'string', description: "Any caveats, e.g. 'assumed 45 min at moderate pace'" },
+      notes: { type: 'string', description: "MET/duration assumptions, e.g. 'moderate lifting, 60 min including rest'. No calorie total." },
     },
     required: [
       'activity_type',
@@ -107,6 +112,7 @@ export const LOG_ACTIVITY_TOOL = {
       'distance_km',
       'steps',
       'intensity',
+      'met_value',
       'calories_burned',
       'confidence',
       'notes',
@@ -121,6 +127,7 @@ export interface ClaudeActivityResponse {
   distance_km: number | null
   steps: number | null
   intensity: 'low' | 'moderate' | 'high' | 'very_high' | null
+  met_value: number | null
   calories_burned: number
   confidence: 'high' | 'medium' | 'low'
   notes: string
