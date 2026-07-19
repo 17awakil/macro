@@ -104,6 +104,9 @@ export default async function TodayPage({
       )
     : 0
   const baseTarget = dailyTarget - activityCredit
+  // Today's total energy expenditure (TDEE) = maintenance including activity.
+  // Eating below this is a real deficit regardless of the (deficit-embedded) target.
+  const maintenanceKcal = outcome.ok ? Math.round(outcome.result.breakdown.dailyMaintenance) : 0
 
   return (
     <DashboardClient
@@ -113,6 +116,8 @@ export default async function TodayPage({
       dailyTarget={dailyTarget}
       baseTarget={baseTarget}
       activityCredit={activityCredit}
+      maintenanceKcal={maintenanceKcal}
+      goal={p?.goal ?? 'lose'}
       caloriesIn={summary.calories_in}
       caloriesOut={caloriesOut}
       proteinProgress={calculateMacroProgress(summary.protein_g, macroTargets.protein_g)}

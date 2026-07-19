@@ -8,10 +8,11 @@ import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
 import { FoodLogSheet } from '@/components/FoodLogSheet'
 import { DateNav } from '@/components/DateNav'
-import type { FoodLog, SavedMeal } from '@/lib/types'
+import type { FoodLog, SavedMeal, Goal } from '@/lib/types'
 import type { MacroProgress } from '@/lib/calc/macros'
 
 const AMBER = 'oklch(0.78 0.15 75)'
+const RED = 'oklch(0.65 0.22 25)'
 
 interface DashboardClientProps {
   logs: FoodLog[]
@@ -19,6 +20,8 @@ interface DashboardClientProps {
   dailyTarget: number
   baseTarget: number
   activityCredit: number
+  maintenanceKcal: number
+  goal: Goal
   caloriesIn: number
   caloriesOut: number
   proteinProgress: MacroProgress
@@ -35,6 +38,8 @@ export function DashboardClient({
   dailyTarget,
   baseTarget,
   activityCredit,
+  maintenanceKcal,
+  goal,
   caloriesIn,
   caloriesOut,
   proteinProgress,
@@ -61,6 +66,18 @@ export function DashboardClient({
   }
 
   const net = caloriesIn - caloriesOut
+
+  // Two deltas shown under the ring:
+  //  · vs target — over/under the day's budget (same signal as the ring)
+  //  · vs TDEE   — the real deficit/surplus, since the target embeds the deficit
+  const targetBalance = Math.round(caloriesIn - dailyTarget)
+  const tdeeBalance = Math.round(caloriesIn - maintenanceKcal)
+  const tdeeOnPlan =
+    goal === 'gain'
+      ? tdeeBalance > 0
+      : goal === 'maintain'
+        ? Math.abs(tdeeBalance) <= 150
+        : tdeeBalance < 0
 
   return (
     <>
@@ -107,7 +124,7 @@ export function DashboardClient({
         ) : (
           <>
             {/* Calorie ring */}
-            <div className="flex justify-center mt-4 mb-1">
+            <div className="flex justify-center mt-4 mb-2">
               <CalorieRing
                 remaining={remaining}
                 target={dailyTarget}
@@ -116,23 +133,29 @@ export function DashboardClient({
               />
             </div>
 
-            {/* Target breakdown — explains why today's target isn't the base target */}
-            {activityCredit > 0 ? (
-              <div className="text-center mb-4 space-y-0.5">
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  <span className="text-foreground/80">{Math.round(baseTarget)}</span> base
-                  {' + '}
-                  <span style={{ color: AMBER }}>{Math.round(activityCredit)}</span> activity
-                  {' = '}
-                  <span className="text-foreground/80">{Math.round(dailyTarget)}</span> target
-                </p>
-                <p className="text-[10px] text-muted-foreground/60 tabular-nums">
-                  {Math.round(activityCredit)} of {Math.round(caloriesOut)} kcal burned counted
-                  (confidence-adjusted)
-                </p>
+            {/* Paired deltas: over/under target (budget) and over/under TDEE (real balance) */}
+            {maintenanceKcal > 0 && (
+              <div className="mb-4">
+                <div className="grid grid-cols-2 rounded-xl overflow-hidden border border-border/40 divide-x divide-border/40">
+                  <DeltaStat
+                    label="vs target"
+                    value={targetBalance}
+                    descriptor={targetBalance > 0 ? 'over budget' : targetBalance < 0 ? 'under budget' : 'on target'}
+                    color={targetBalance > 0 ? RED : AMBER}
+                  />
+                  <DeltaStat
+                    label="vs TDEE"
+                    value={tdeeBalance}
+                    descriptor={tdeeBalance < 0 ? 'deficit' : tdeeBalance > 0 ? 'surplus' : 'maintenance'}
+                    color={tdeeOnPlan ? AMBER : RED}
+                  />
+                </div>
+                {activityCredit > 0 && (
+                  <p className="text-center text-[10px] text-muted-foreground/60 tabular-nums mt-1.5">
+                    {Math.round(baseTarget)} base + {Math.round(activityCredit)} activity → {Math.round(dailyTarget)} target
+                  </p>
+                )}
               </div>
-            ) : (
-              <div className="mb-4" />
             )}
 
             {/* Macro bars */}
@@ -242,6 +265,29 @@ function MacroBar({
           }}
         />
       </div>
+    </div>
+  )
+}
+
+function DeltaStat({
+  label,
+  value,
+  descriptor,
+  color,
+}: {
+  label: string
+  value: number
+  descriptor: string
+  color: string
+}) {
+  const display = value === 0 ? '0' : value > 0 ? `+${value}` : `−${Math.abs(value)}`
+  return (
+    <div className="bg-card px-3 py-2.5 text-center">
+      <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-0.5">{label}</p>
+      <p className="font-mono font-bold text-xl tabular-nums leading-none" style={{ color }}>
+        {display}
+      </p>
+      <p className="text-[10px] text-muted-foreground mt-1">{descriptor}</p>
     </div>
   )
 }
