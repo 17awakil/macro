@@ -61,6 +61,9 @@ export function FoodLogSheet({
   const [aiResult, setAiResult] = useState<ClaudeMealResponse | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const [aiForm, setAiForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+  const [aiRefine, setAiRefine] = useState('')
+  const [aiRefining, setAiRefining] = useState(false)
+  const [aiCorrections, setAiCorrections] = useState<string[]>([])
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
   const [isRecording, setIsRecording] = useState(false)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -87,6 +90,9 @@ export function FoodLogSheet({
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [photoNote, setPhotoNote] = useState('')
   const [photoForm, setPhotoForm] = useState({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+  const [photoRefine, setPhotoRefine] = useState('')
+  const [photoRefining, setPhotoRefining] = useState(false)
+  const [photoCorrections, setPhotoCorrections] = useState<string[]>([])
 
   // Revoke object URL when it changes or on unmount
   useEffect(() => {
@@ -184,6 +190,8 @@ export function FoodLogSheet({
       setAiResult(null)
       setAiError(null)
       setAiForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+      setAiRefine('')
+      setAiCorrections([])
       // Reset photo state
       setPhotoFile(null)
       setPhotoPreview(null)
@@ -191,6 +199,8 @@ export function FoodLogSheet({
       setPhotoError(null)
       setPhotoNote('')
       setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+      setPhotoRefine('')
+      setPhotoCorrections([])
       // Reset save-to-library state
       setShowSaveToLib(false)
       setSaveLibName('')
@@ -260,6 +270,8 @@ export function FoodLogSheet({
     setAnalyzing(true)
     setAiResult(null)
     setAiError(null)
+    setAiRefine('')
+    setAiCorrections([])
 
     try {
       const res = await fetch('/api/analyze-text', {
@@ -287,10 +299,45 @@ export function FoodLogSheet({
     setAnalyzing(false)
   }
 
+  async function handleRefineAi() {
+    if (!aiResult || !aiRefine.trim()) return
+    setAiRefining(true)
+    try {
+      const res = await fetch('/api/analyze-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: textInput.trim(),
+          previous: aiResult,
+          correction: [...aiCorrections, aiRefine.trim()].join('; '),
+        }),
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        toast.error(data.error ?? 'Could not update the estimate')
+      } else {
+        setAiResult(data as ClaudeMealResponse)
+        setAiForm((prev) => ({
+          calories: String(Math.round(data.total.calories)),
+          protein_g: String(data.total.protein_g),
+          carbs_g: String(data.total.carbs_g),
+          fat_g: String(data.total.fat_g),
+          meal_type: prev.meal_type,
+        }))
+        setAiCorrections((prev) => [...prev, aiRefine.trim()])
+        setAiRefine('')
+      }
+    } catch {
+      toast.error('Network error. Check your connection and try again.')
+    }
+    setAiRefining(false)
+  }
+
   async function handleSaveAi() {
     if (!aiResult) return
     const payload = {
-      description: textInput.trim(),
+      description: [textInput.trim(), ...aiCorrections].join('; '),
       meal_type: (aiForm.meal_type as MealType) || null,
       calories: parseFloat(aiForm.calories) || 0,
       protein_g: parseFloat(aiForm.protein_g) || 0,
@@ -319,6 +366,8 @@ export function FoodLogSheet({
   function handleDiscardAi() {
     setAiResult(null)
     setAiError(null)
+    setAiRefine('')
+    setAiCorrections([])
     setTextInput('')
     setTimeout(() => textAreaRef.current?.focus(), 50)
   }
@@ -362,6 +411,8 @@ export function FoodLogSheet({
     setPhotoPreview(URL.createObjectURL(file))
     setPhotoResult(null)
     setPhotoError(null)
+    setPhotoRefine('')
+    setPhotoCorrections([])
     // Reset the input so the same file can be re-selected
     e.target.value = ''
   }
@@ -398,6 +449,44 @@ export function FoodLogSheet({
       setPhotoError('Network error. Check your connection and try again.')
     }
     setPhotoAnalyzing(false)
+  }
+
+  async function handleRefinePhoto() {
+    if (!photoFile || !photoResult || !photoRefine.trim()) return
+    setPhotoRefining(true)
+    try {
+      const formData = new FormData()
+      formData.append('photo', photoFile)
+      if (photoNote.trim()) formData.append('note', photoNote.trim())
+      const { photo_url, ...previous } = photoResult
+      formData.append('previous', JSON.stringify(previous))
+      formData.append('correction', [...photoCorrections, photoRefine.trim()].join('; '))
+      if (photo_url) formData.append('existing_photo_path', photo_url)
+
+      const res = await fetch('/api/analyze-photo', {
+        method: 'POST',
+        body: formData,
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        toast.error(data.error ?? 'Could not update the estimate')
+      } else {
+        setPhotoResult(data as PhotoResult)
+        setPhotoForm((prev) => ({
+          calories: String(Math.round(data.total.calories)),
+          protein_g: String(data.total.protein_g),
+          carbs_g: String(data.total.carbs_g),
+          fat_g: String(data.total.fat_g),
+          meal_type: prev.meal_type,
+        }))
+        setPhotoCorrections((prev) => [...prev, photoRefine.trim()])
+        setPhotoRefine('')
+      }
+    } catch {
+      toast.error('Network error. Check your connection and try again.')
+    }
+    setPhotoRefining(false)
   }
 
   async function handleSavePhoto() {
@@ -439,6 +528,8 @@ export function FoodLogSheet({
     setPhotoError(null)
     setPhotoNote('')
     setPhotoForm({ calories: '', protein_g: '', carbs_g: '', fat_g: '', meal_type: '' })
+    setPhotoRefine('')
+    setPhotoCorrections([])
   }
 
   const defaultTab = isEdit ? 'manual' : 'text'
@@ -591,6 +682,49 @@ export function FoodLogSheet({
                     ))}
                   </div>
 
+                  {/* Refine with a clarification */}
+                  <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                    <Label htmlFor="ai-refine" className="text-xs font-medium text-muted-foreground">
+                      Something off? Clarify and re-estimate
+                    </Label>
+                    {aiCorrections.length > 0 && (
+                      <ul className="space-y-1">
+                        {aiCorrections.map((c, i) => (
+                          <li key={i} className="text-xs text-muted-foreground">
+                            ✓ {c}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <textarea
+                      id="ai-refine"
+                      className="w-full min-h-[60px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+                      placeholder='e.g. "it was brown rice, and only about half a cup" or "no butter on the toast"'
+                      value={aiRefine}
+                      onChange={(e) => setAiRefine(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleRefineAi()
+                      }}
+                      disabled={aiRefining}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      onClick={handleRefineAi}
+                      disabled={aiRefining || !aiRefine.trim()}
+                    >
+                      {aiRefining ? (
+                        <span className="flex items-center gap-2">
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                          Updating…
+                        </span>
+                      ) : (
+                        'Update estimate'
+                      )}
+                    </Button>
+                  </div>
+
                   {/* Save to library */}
                   {!showSaveToLib ? (
                     <button
@@ -720,7 +854,7 @@ export function FoodLogSheet({
                       className="w-full"
                       size="lg"
                       onClick={handleSaveAi}
-                      disabled={saving || !aiForm.calories || parseFloat(aiForm.calories) <= 0}
+                      disabled={saving || aiRefining || !aiForm.calories || parseFloat(aiForm.calories) <= 0}
                     >
                       {saving ? 'Saving…' : `Log ${Math.round(parseFloat(aiForm.calories) || 0)} kcal`}
                     </Button>
@@ -728,7 +862,7 @@ export function FoodLogSheet({
                       variant="ghost"
                       className="w-full"
                       onClick={handleDiscardAi}
-                      disabled={saving}
+                      disabled={saving || aiRefining}
                     >
                       Discard
                     </Button>
@@ -904,6 +1038,49 @@ export function FoodLogSheet({
                     ))}
                   </div>
 
+                  {/* Refine with a clarification */}
+                  <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                    <Label htmlFor="photo-refine" className="text-xs font-medium text-muted-foreground">
+                      Something off? Clarify and re-estimate
+                    </Label>
+                    {photoCorrections.length > 0 && (
+                      <ul className="space-y-1">
+                        {photoCorrections.map((c, i) => (
+                          <li key={i} className="text-xs text-muted-foreground">
+                            ✓ {c}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <textarea
+                      id="photo-refine"
+                      className="w-full min-h-[60px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+                      placeholder='e.g. "that&apos;s grilled not fried" or "the chicken is closer to 300g"'
+                      value={photoRefine}
+                      onChange={(e) => setPhotoRefine(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleRefinePhoto()
+                      }}
+                      disabled={photoRefining}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      onClick={handleRefinePhoto}
+                      disabled={photoRefining || !photoRefine.trim()}
+                    >
+                      {photoRefining ? (
+                        <span className="flex items-center gap-2">
+                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                          Updating…
+                        </span>
+                      ) : (
+                        'Update estimate'
+                      )}
+                    </Button>
+                  </div>
+
                   {/* Save to library */}
                   {!showSaveToLib ? (
                     <button
@@ -1034,7 +1211,7 @@ export function FoodLogSheet({
                       className="w-full"
                       size="lg"
                       onClick={handleSavePhoto}
-                      disabled={saving || !photoForm.calories || parseFloat(photoForm.calories) <= 0}
+                      disabled={saving || photoRefining || !photoForm.calories || parseFloat(photoForm.calories) <= 0}
                     >
                       {saving
                         ? 'Saving…'
@@ -1044,7 +1221,7 @@ export function FoodLogSheet({
                       variant="ghost"
                       className="w-full"
                       onClick={handleDiscardPhoto}
-                      disabled={saving}
+                      disabled={saving || photoRefining}
                     >
                       Discard
                     </Button>

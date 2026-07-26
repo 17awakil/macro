@@ -15,6 +15,9 @@ export async function POST(req: NextRequest) {
 
   let file: File
   let note = ''
+  let correction = ''
+  let previous: Record<string, unknown> | null = null
+  let existingPhotoPath: string | null = null
   try {
     const formData = await req.formData()
     const f = formData.get('photo')
@@ -24,6 +27,18 @@ export async function POST(req: NextRequest) {
     file = f as File
     const n = formData.get('note')
     if (typeof n === 'string') note = n.trim().slice(0, 1000)
+    const c = formData.get('correction')
+    if (typeof c === 'string') correction = c.trim().slice(0, 1000)
+    const p = formData.get('previous')
+    if (typeof p === 'string' && p) {
+      try {
+        previous = JSON.parse(p)
+      } catch {
+        previous = null
+      }
+    }
+    const ep = formData.get('existing_photo_path')
+    if (typeof ep === 'string' && ep) existingPhotoPath = ep
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
   }
@@ -38,19 +53,22 @@ export async function POST(req: NextRequest) {
   const bytes = await file.arrayBuffer()
   const buffer = Buffer.from(bytes)
 
-  // Upload to Supabase Storage (best-effort — analysis proceeds even if this fails)
-  const ext = file.type.split('/')[1] || 'jpg'
-  const storagePath = `${user.id}/${Date.now()}.${ext}`
-  let photo_url: string | null = null
+  // Upload to Supabase Storage (best-effort — analysis proceeds even if this fails).
+  // Refinements reuse the photo already uploaded on the first analysis.
+  let photo_url: string | null = existingPhotoPath
+  if (!existingPhotoPath) {
+    const ext = file.type.split('/')[1] || 'jpg'
+    const storagePath = `${user.id}/${Date.now()}.${ext}`
 
-  const { data: uploadData, error: uploadError } = await supabase.storage
-    .from('meal-photos')
-    .upload(storagePath, buffer, { contentType: file.type, upsert: false })
+    const { data: uploadData, error: uploadError } = await supabase.storage
+      .from('meal-photos')
+      .upload(storagePath, buffer, { contentType: file.type, upsert: false })
 
-  if (uploadError) {
-    console.error('Storage upload failed:', uploadError.message)
-  } else {
-    photo_url = uploadData.path
+    if (uploadError) {
+      console.error('Storage upload failed:', uploadError.message)
+    } else {
+      photo_url = uploadData.path
+    }
   }
 
   try {
@@ -76,9 +94,18 @@ export async function POST(req: NextRequest) {
             },
             {
               type: 'text',
-              text: note
-                ? `Analyze this meal and estimate its nutritional content.\n\nThe user provided these additional details about the meal — treat them as authoritative and use them to resolve anything ambiguous in the photo (ingredients, portion sizes, cooking method, brands):\n${note}`
-                : 'Analyze this meal and estimate its nutritional content.',
+              text: [
+                note
+                  ? `Analyze this meal and estimate its nutritional content.\n\nThe user provided these additional details about the meal — treat them as authoritative and use them to resolve anything ambiguous in the photo (ingredients, portion sizes, cooking method, brands):\n${note}`
+                  : 'Analyze this meal and estimate its nutritional content.',
+                ...(correction && previous
+                  ? [
+                      `Your previous estimate for this photo was:\n${JSON.stringify(previous)}`,
+                      `The user reviewed it and clarifies:\n${correction}`,
+                      'Return a revised estimate that incorporates the clarification. Only adjust what the clarification affects; keep unaffected items unchanged.',
+                    ]
+                  : []),
+              ].join('\n\n'),
             },
           ],
         },
