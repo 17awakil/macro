@@ -38,6 +38,16 @@ const CONFIDENCE_STYLE: Record<string, string> = {
 
 type PhotoResult = ClaudeMealResponse & { photo_url?: string | null }
 
+// Recover a stored AI breakdown from a food log's ai_raw_response, if it has the expected shape.
+function parseMealBreakdown(raw: Record<string, unknown> | null): ClaudeMealResponse | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Partial<ClaudeMealResponse>
+  if (Array.isArray(r.items) && r.items.length > 0 && r.total && typeof r.total === 'object') {
+    return raw as unknown as ClaudeMealResponse
+  }
+  return null
+}
+
 export function FoodLogSheet({
   isOpen,
   onOpenChange,
@@ -54,6 +64,12 @@ export function FoodLogSheet({
   const [form, setForm] = useState(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+
+  // Edit tab: existing breakdown + prompt-based refinement
+  const [editResult, setEditResult] = useState<ClaudeMealResponse | null>(null)
+  const [editRefine, setEditRefine] = useState('')
+  const [editRefining, setEditRefining] = useState(false)
+  const [editCorrections, setEditCorrections] = useState<string[]>([])
 
   // AI Text tab state
   const [textInput, setTextInput] = useState('')
@@ -182,9 +198,13 @@ export function FoodLogSheet({
           carbs_g: String(Math.round(Number(editLog.carbs_g) * 10) / 10),
           fat_g: String(Math.round(Number(editLog.fat_g) * 10) / 10),
         })
+        setEditResult(parseMealBreakdown(editLog.ai_raw_response))
       } else {
         setForm(EMPTY_FORM)
+        setEditResult(null)
       }
+      setEditRefine('')
+      setEditCorrections([])
       // Reset AI text state
       setTextInput('')
       setAiResult(null)
@@ -236,7 +256,30 @@ export function FoodLogSheet({
     setSaving(true)
     try {
       if (isEdit && editLog) {
-        await updateFoodLog(editLog.id, manualPayload)
+        // Keep the stored breakdown's total in sync with the edited totals so
+        // future previews and refinements start from the real numbers.
+        const syncedResult = editResult
+          ? {
+              ...editResult,
+              total: {
+                calories: manualPayload.calories,
+                protein_g: manualPayload.protein_g,
+                carbs_g: manualPayload.carbs_g,
+                fat_g: manualPayload.fat_g,
+                fiber_g: editResult.total.fiber_g,
+              },
+            }
+          : null
+        await updateFoodLog(editLog.id, {
+          ...manualPayload,
+          ...(syncedResult
+            ? {
+                ai_raw_response: syncedResult as unknown as Record<string, unknown>,
+                ai_confidence: syncedResult.confidence,
+                fiber_g: syncedResult.total.fiber_g,
+              }
+            : {}),
+        })
         toast.success('Entry updated')
       } else {
         const log = await addFoodLog({ ...manualPayload, source: 'manual', logged_at: resolveLoggedAt() })
@@ -250,6 +293,55 @@ export function FoodLogSheet({
       toast.error('Failed to save', { description: String(err) })
     }
     setSaving(false)
+  }
+
+  async function handleRefineEdit() {
+    if (!editRefine.trim()) return
+    // For manual logs with no stored breakdown, anchor the re-estimate on the current totals.
+    const previous: ClaudeMealResponse =
+      editResult ?? {
+        items: [],
+        total: {
+          calories: parseFloat(form.calories) || 0,
+          protein_g: parseFloat(form.protein_g) || 0,
+          carbs_g: parseFloat(form.carbs_g) || 0,
+          fat_g: parseFloat(form.fat_g) || 0,
+          fiber_g: 0,
+        },
+        confidence: 'medium',
+        notes: '',
+      }
+    setEditRefining(true)
+    try {
+      const res = await fetch('/api/analyze-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          description: form.description.trim(),
+          previous,
+          correction: [...editCorrections, editRefine.trim()].join('; '),
+        }),
+      })
+      const data = await res.json()
+
+      if (!res.ok) {
+        toast.error(data.error ?? 'Could not update the estimate')
+      } else {
+        setEditResult(data as ClaudeMealResponse)
+        setForm((prev) => ({
+          ...prev,
+          calories: String(Math.round(data.total.calories)),
+          protein_g: String(data.total.protein_g),
+          carbs_g: String(data.total.carbs_g),
+          fat_g: String(data.total.fat_g),
+        }))
+        setEditCorrections((prev) => [...prev, editRefine.trim()])
+        setEditRefine('')
+      }
+    } catch {
+      toast.error('Network error. Check your connection and try again.')
+    }
+    setEditRefining(false)
   }
 
   async function handleDelete() {
@@ -1297,6 +1389,86 @@ export function FoodLogSheet({
               />
             )}
 
+            {/* Existing AI breakdown — per-item calorie/macro split */}
+            {isEdit && editResult && editResult.items.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Breakdown
+                  </p>
+                  {editResult.confidence && (
+                    <Badge variant="outline" className={CONFIDENCE_STYLE[editResult.confidence]}>
+                      {editResult.confidence} confidence
+                    </Badge>
+                  )}
+                </div>
+                <div className="rounded-md border border-border bg-muted/30 divide-y divide-border text-sm">
+                  {editResult.items.map((item, i) => (
+                    <div key={i} className="flex justify-between items-center px-3 py-2">
+                      <div>
+                        <p className="font-medium">{item.name}</p>
+                        <p className="text-xs text-muted-foreground">{item.quantity}</p>
+                      </div>
+                      <div className="text-right tabular-nums">
+                        <p className="font-medium">{item.calories} kcal</p>
+                        <p className="text-xs text-muted-foreground">
+                          P {item.protein_g}g · C {item.carbs_g}g · F {item.fat_g}g
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {editResult.notes && (
+                  <p className="text-xs text-muted-foreground">{editResult.notes}</p>
+                )}
+              </div>
+            )}
+
+            {/* Update the entry with a prompt */}
+            {isEdit && (
+              <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2">
+                <Label htmlFor="edit-refine" className="text-xs font-medium text-muted-foreground">
+                  Update with a prompt
+                </Label>
+                {editCorrections.length > 0 && (
+                  <ul className="space-y-1">
+                    {editCorrections.map((c, i) => (
+                      <li key={i} className="text-xs text-muted-foreground">
+                        ✓ {c}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <textarea
+                  id="edit-refine"
+                  className="w-full min-h-[60px] rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 resize-none"
+                  placeholder='e.g. "add a side of fries" or "it was a large portion, not medium"'
+                  value={editRefine}
+                  onChange={(e) => setEditRefine(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleRefineEdit()
+                  }}
+                  disabled={editRefining}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  onClick={handleRefineEdit}
+                  disabled={editRefining || !editRefine.trim()}
+                >
+                  {editRefining ? (
+                    <span className="flex items-center gap-2">
+                      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      Updating…
+                    </span>
+                  ) : (
+                    'Update estimate'
+                  )}
+                </Button>
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label htmlFor="log-description">What did you eat?</Label>
               <Input
@@ -1438,7 +1610,7 @@ export function FoodLogSheet({
                 className="w-full"
                 size="lg"
                 onClick={handleSaveManual}
-                disabled={saving || !canSaveManual}
+                disabled={saving || editRefining || !canSaveManual}
               >
                 {saving ? 'Saving…' : isEdit ? 'Update entry' : 'Log it'}
               </Button>
@@ -1447,7 +1619,7 @@ export function FoodLogSheet({
                   variant="destructive"
                   className="w-full"
                   onClick={handleDelete}
-                  disabled={deleting}
+                  disabled={deleting || editRefining}
                 >
                   {deleting ? 'Deleting…' : 'Delete entry'}
                 </Button>
