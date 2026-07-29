@@ -85,6 +85,19 @@ interface DayPoint {
   hasData: boolean
 }
 
+interface WindowStat {
+  days: number
+  logged: number
+  avgIn: number | null
+  avgOut: number | null
+  avgNet: number | null
+  avgDelta: number | null // avg (net − maintenance): negative = deficit
+  projWeekly: number | null // projected kg/week from avgDelta
+  avgProtein: number | null
+  proteinHitRate: number | null
+  weightChange: number | null // kg, from weight trend endpoints
+}
+
 interface TrendsClientProps {
   foodLogs: FoodLog[]
   activityLogs: ActivityLog[]
@@ -265,6 +278,111 @@ export function TrendsClient({
     }
   }, [data, maintenanceKcal, proteinTarget])
 
+  // Per-window averages (7/30/90D) computed independently so all three windows
+  // can be compared side by side, regardless of the selected chart range.
+  const windowStats = useMemo<WindowStat[]>(() => {
+    const foodByDate = new Map<string, { calories: number; protein_g: number }>()
+    for (const log of foodLogs) {
+      const date = dateInTimeZone(log.logged_at, tz)
+      const prev = foodByDate.get(date) ?? { calories: 0, protein_g: 0 }
+      foodByDate.set(date, {
+        calories: prev.calories + Number(log.calories),
+        protein_g: prev.protein_g + Number(log.protein_g),
+      })
+    }
+
+    const activityByDate = new Map<string, number>()
+    for (const log of activityLogs) {
+      const factor =
+        log.activity_type === 'steps'
+          ? CALORIE_TARGET_CONSTANTS.STEP_CONFIDENCE_FACTOR
+          : CALORIE_TARGET_CONSTANTS.WORKOUT_CONFIDENCE_FACTOR
+      activityByDate.set(
+        log.logged_at,
+        (activityByDate.get(log.logged_at) ?? 0) + Number(log.calories_burned) * factor,
+      )
+    }
+
+    const weightByDate = new Map<string, number>()
+    for (const log of weightLogs) {
+      weightByDate.set(log.logged_at, Number(log.weight_kg))
+    }
+
+    const anchor = new Date(today + 'T00:00:00.000Z')
+
+    function compute(winDays: number): WindowStat {
+      let inSum = 0
+      let outSum = 0
+      let netSum = 0
+      let proteinSum = 0
+      let deltaSum = 0
+      let logged = 0
+      let proteinHits = 0
+      const weightPts: { x: number; y: number }[] = []
+
+      for (let i = winDays - 1; i >= 0; i--) {
+        const d = new Date(anchor)
+        d.setUTCDate(d.getUTCDate() - i)
+        const date = d.toISOString().slice(0, 10)
+        const idx = winDays - 1 - i
+
+        const w = weightByDate.get(date)
+        if (w != null) weightPts.push({ x: idx, y: w })
+
+        const food = foodByDate.get(date)
+        if (!food) continue
+        const out = activityByDate.get(date) ?? 0
+        const net = food.calories - out
+        inSum += food.calories
+        outSum += out
+        netSum += net
+        proteinSum += food.protein_g
+        if (maintenanceKcal > 0) deltaSum += net - maintenanceKcal
+        if (proteinTarget > 0 && food.protein_g >= proteinTarget) proteinHits++
+        logged++
+      }
+
+      const trendFn = linearTrend(weightPts)
+      const weightChange =
+        trendFn !== null && weightPts.length >= 2
+          ? Math.round((trendFn(winDays - 1) - trendFn(0)) * 10) / 10
+          : null
+
+      if (logged === 0) {
+        return {
+          days: winDays,
+          logged: 0,
+          avgIn: null,
+          avgOut: null,
+          avgNet: null,
+          avgDelta: null,
+          projWeekly: null,
+          avgProtein: null,
+          proteinHitRate: null,
+          weightChange,
+        }
+      }
+
+      const avgDelta = maintenanceKcal > 0 ? Math.round(deltaSum / logged) : null
+      return {
+        days: winDays,
+        logged,
+        avgIn: Math.round(inSum / logged),
+        avgOut: Math.round(outSum / logged),
+        avgNet: Math.round(netSum / logged),
+        avgDelta,
+        projWeekly:
+          avgDelta !== null ? Math.round(((avgDelta * 7) / 7700) * 100) / 100 : null,
+        avgProtein: Math.round(proteinSum / logged),
+        proteinHitRate:
+          proteinTarget > 0 ? Math.round((proteinHits / logged) * 100) : null,
+        weightChange,
+      }
+    }
+
+    return RANGES.map((r) => compute(r.days))
+  }, [foodLogs, activityLogs, weightLogs, maintenanceKcal, proteinTarget, tz, today])
+
   const windowLabel = RANGES.find((r) => r.days === days)?.label ?? `${days}D`
 
   const hasCalData = data.some((d) => d.hasData)
@@ -293,6 +411,17 @@ export function TrendsClient({
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Averages across all three windows */}
+      <div className="mb-6">
+        <div className="mb-3">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            Averages
+          </p>
+          <p className="text-[10px] text-muted-foreground/60 mt-0.5">per logged day</p>
+        </div>
+        <AveragesTable windows={windowStats} goal={goal} />
       </div>
 
       {/* Summary stats */}
@@ -624,6 +753,105 @@ function EmptyChart({ message = 'No data in this range' }: { message?: string })
   return (
     <div className="h-[180px] flex items-center justify-center">
       <p className="text-xs text-muted-foreground">{message}</p>
+    </div>
+  )
+}
+
+function AveragesTable({ windows, goal }: { windows: WindowStat[]; goal: Goal }) {
+  const num = (v: number | null) => (v === null ? '—' : v.toLocaleString())
+  const signed = (v: number | null) =>
+    v === null ? '—' : `${v > 0 ? '+' : ''}${v.toLocaleString()}`
+
+  const deltaLabel =
+    goal === 'gain' ? 'Surplus' : goal === 'maintain' ? 'Drift vs maint.' : 'Deficit'
+
+  interface Row {
+    label: string
+    unit?: string
+    get: (w: WindowStat) => string
+    color?: (w: WindowStat) => string | undefined
+  }
+
+  const rows: Row[] = [
+    { label: 'Calories in', unit: 'kcal', get: (w) => num(w.avgIn) },
+    { label: 'Activity out', unit: 'kcal', get: (w) => num(w.avgOut) },
+    { label: 'Net', unit: 'kcal', get: (w) => num(w.avgNet) },
+    {
+      label: deltaLabel,
+      unit: 'kcal',
+      // For a cut, show the deficit as a positive magnitude; surplus stays signed.
+      get: (w) =>
+        w.avgDelta === null
+          ? '—'
+          : goal === 'lose'
+            ? w.avgDelta < 0
+              ? (-w.avgDelta).toLocaleString()
+              : `+${w.avgDelta.toLocaleString()}`
+            : signed(w.avgDelta),
+      color: (w) =>
+        w.avgDelta === null ? undefined : deltaOnPlan(w.avgDelta, goal) ? AMBER : RED,
+    },
+    {
+      label: 'Proj. change',
+      unit: 'kg/wk',
+      get: (w) => (w.projWeekly === null ? '—' : signed(w.projWeekly)),
+    },
+    { label: 'Protein', unit: 'g', get: (w) => num(w.avgProtein) },
+    {
+      label: 'Protein hit',
+      unit: '%',
+      get: (w) => (w.proteinHitRate === null ? '—' : `${w.proteinHitRate}`),
+      color: (w) =>
+        w.proteinHitRate === null ? undefined : w.proteinHitRate >= 70 ? AMBER : RED,
+    },
+    {
+      label: 'Weight Δ',
+      unit: 'kg',
+      get: (w) => (w.weightChange === null ? '—' : signed(w.weightChange)),
+    },
+    { label: 'Days logged', get: (w) => `${w.logged}/${w.days}` },
+  ]
+
+  return (
+    <div className="rounded-xl border border-border/40 bg-card overflow-hidden">
+      {/* Header row */}
+      <div className="grid grid-cols-[1.5fr_1fr_1fr_1fr] border-b border-border/40">
+        <div className="px-3 py-2" />
+        {windows.map((w) => (
+          <div key={w.days} className="px-2 py-2 text-right">
+            <span className="text-[11px] font-medium" style={{ color: AMBER }}>
+              {w.days}D
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {/* Metric rows */}
+      {rows.map((row, ri) => (
+        <div
+          key={row.label}
+          className={`grid grid-cols-[1.5fr_1fr_1fr_1fr] items-center ${
+            ri < rows.length - 1 ? 'border-b border-border/20' : ''
+          }`}
+        >
+          <div className="px-3 py-2">
+            <span className="text-xs text-muted-foreground">{row.label}</span>
+            {row.unit && (
+              <span className="text-[9px] text-muted-foreground/50 ml-1">{row.unit}</span>
+            )}
+          </div>
+          {windows.map((w) => (
+            <div key={w.days} className="px-2 py-2 text-right">
+              <span
+                className="font-mono text-xs tabular-nums"
+                style={{ color: row.color?.(w) }}
+              >
+                {row.get(w)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   )
 }
