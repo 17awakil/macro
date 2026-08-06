@@ -2,12 +2,13 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Settings, Plus, Flame, ClipboardCheck } from 'lucide-react'
+import { Settings, Plus, Flame, ClipboardCheck, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { CalorieRing } from '@/components/CalorieRing'
 import { MealCard } from '@/components/MealCard'
 import { FoodLogSheet } from '@/components/FoodLogSheet'
+import { CoachSheet } from '@/components/CoachSheet'
 import { DateNav } from '@/components/DateNav'
 import { ACTIVITY_LABELS, formatPace } from '@/lib/calc/activity'
 import type { FoodLog, SavedMeal, Goal, ActivityLog } from '@/lib/types'
@@ -56,6 +57,7 @@ export function DashboardClient({
   savedMeals,
 }: DashboardClientProps) {
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [coachOpen, setCoachOpen] = useState(false)
   const [editLog, setEditLog] = useState<FoodLog | null>(null)
 
   const todayStr = new Date().toLocaleDateString('en-CA')
@@ -274,6 +276,30 @@ export function DashboardClient({
           />
         </div>
 
+        {/* AI meal coach — needs the day's targets, so hidden until the profile is complete */}
+        {missingFields.length === 0 && (
+          <button
+            type="button"
+            onClick={() => setCoachOpen(true)}
+            className="w-full mb-6 rounded-xl border border-border/60 bg-card px-4 py-3 flex items-center gap-3 text-left active:scale-[0.99] transition-transform"
+          >
+            <Sparkles className="size-4 shrink-0" style={{ color: AMBER }} />
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-medium">
+                {isToday ? 'What should I eat?' : 'Review this day'}
+              </span>
+              <span className="block text-xs text-muted-foreground truncate">
+                {isToday
+                  ? remaining > 0
+                    ? `${Math.round(remaining)} kcal and ${Math.max(0, Math.round(proteinProgress.target - proteinProgress.current))}g protein left`
+                    : 'You’re over budget — see what still fits'
+                  : 'How the day went, and what to change'}
+              </span>
+            </span>
+            <span className="text-xs text-muted-foreground/60">Ask</span>
+          </button>
+        )}
+
         {/* Food log for the selected day */}
         <div className="mb-28">
           <div className="flex items-center justify-between mb-3">
@@ -334,6 +360,13 @@ export function DashboardClient({
         editLog={editLog}
         logDate={selectedDate}
         savedMeals={savedMeals}
+      />
+
+      <CoachSheet
+        isOpen={coachOpen}
+        onOpenChange={setCoachOpen}
+        date={selectedDate}
+        isToday={isToday}
       />
     </>
   )
