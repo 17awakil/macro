@@ -661,7 +661,10 @@ export function ActivityLogSheet({
 
   return (
     <Sheet open={isOpen} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="h-[85svh] rounded-t-2xl flex flex-col px-4 pb-0">
+      <SheetContent
+        side="bottom"
+        className="data-[side=bottom]:h-[85svh] rounded-t-2xl flex flex-col px-4 pb-0"
+      >
         <SheetHeader className="pt-2 pb-0 shrink-0">
           <SheetTitle className="text-base">{title}</SheetTitle>
         </SheetHeader>
