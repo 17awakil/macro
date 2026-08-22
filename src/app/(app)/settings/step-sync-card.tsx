@@ -52,9 +52,10 @@ export function StepSyncCard({ token: initialToken, url }: { token: string; url:
           <Smartphone className="size-4 text-muted-foreground" />
         </div>
         <div>
-          <h2 className="font-medium text-sm">iPhone step sync</h2>
+          <h2 className="font-medium text-sm">iPhone activity sync</h2>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Use an Apple Shortcut to post your daily step count automatically.
+            Use an Apple Shortcut to post your steps, distance, and flights climbed
+            automatically.
           </p>
         </div>
       </div>
@@ -92,6 +93,14 @@ export function StepSyncCard({ token: initialToken, url }: { token: string; url:
         </p>
       </div>
 
+      <p className="text-[11px] text-muted-foreground/70 leading-relaxed">
+        Send <span className="font-mono">distance_km</span> and{' '}
+        <span className="font-mono">flights</span> alongside{' '}
+        <span className="font-mono">steps</span> if you can. Step count alone can&rsquo;t tell a run
+        from a walk — a 6&nbsp;km run covers more ground in fewer steps than a 6&nbsp;km stroll — so
+        without distance the day is costed as if you walked all of it.
+      </p>
+
       <button
         type="button"
         onClick={() => setShowSetup((v) => !v)}
@@ -105,16 +114,23 @@ export function StepSyncCard({ token: initialToken, url }: { token: string; url:
         <ol className="text-xs text-muted-foreground space-y-2 list-decimal pl-4 leading-relaxed">
           <li>Open the <span className="text-foreground">Shortcuts</span> app → <span className="text-foreground">Automation</span> tab → <span className="text-foreground">+</span> → <span className="text-foreground">Create Personal Automation</span>.</li>
           <li>Pick <span className="text-foreground">Time of Day</span>, set it to ~11:00 PM, <span className="text-foreground">Daily</span>, and turn off &ldquo;Ask Before Running&rdquo;.</li>
-          <li>Add action <span className="text-foreground">Find Health Samples</span> → Sample type <span className="text-foreground">Steps</span>, <span className="text-foreground">Statistic: Sum</span>, date range <span className="text-foreground">Today</span>.</li>
+          <li>Add a <span className="text-foreground">Find Health Samples</span> action. Set Sample type <span className="text-foreground">Steps</span>, <span className="text-foreground">Statistic: Sum</span>, date range <span className="text-foreground">Today</span>. Directly below it add <span className="text-foreground">Set Variable</span> → name it <span className="font-mono text-foreground">Steps</span>.</li>
+          <li>Repeat that pair twice more — the three actions look identical in the variable picker, so naming each result is what keeps them apart:
+            <ul className="list-disc pl-4 mt-1 space-y-0.5">
+              <li><span className="text-foreground">Walking + Running Distance</span> → variable <span className="font-mono text-foreground">Distance</span></li>
+              <li><span className="text-foreground">Flights Climbed</span> → variable <span className="font-mono text-foreground">Flights</span></li>
+            </ul>
+          </li>
+          <li>After the Distance action, add <span className="text-foreground">Convert Measurement</span> → to <span className="text-foreground">Kilometers</span>, then set the <span className="font-mono text-foreground">Distance</span> variable from <em>that</em> result. Without it the number follows your Health units, and miles sent as km overstate every run by 60%.</li>
           <li>Add action <span className="text-foreground">Get Contents of URL</span> with:
             <ul className="list-disc pl-4 mt-1 space-y-0.5">
               <li>URL: the endpoint above</li>
               <li>Method: <span className="text-foreground">POST</span></li>
               <li>Headers: <span className="font-mono text-foreground">Authorization</span> = <span className="font-mono text-foreground">Bearer {revealed ? token : 'YOUR_TOKEN'}</span></li>
-              <li>Request Body: <span className="text-foreground">JSON</span> → field <span className="font-mono text-foreground">steps</span> (Number) = the Health result</li>
+              <li>Request Body: <span className="text-foreground">JSON</span>, three <span className="text-foreground">Number</span> fields — <span className="font-mono text-foreground">steps</span> = <span className="font-mono text-foreground">Steps</span>, <span className="font-mono text-foreground">distance_km</span> = <span className="font-mono text-foreground">Distance</span>, <span className="font-mono text-foreground">flights</span> = <span className="font-mono text-foreground">Flights</span></li>
             </ul>
           </li>
-          <li>Run it once to authorize Health access. Your steps will appear in Activity for that day.</li>
+          <li>Run it once to authorize Health access. Your activity will appear in Activity for that day.</li>
         </ol>
       )}
 

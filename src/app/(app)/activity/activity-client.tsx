@@ -220,6 +220,7 @@ function ActivityCard({
       : null
   if (pace) meta.push(pace)
   if (activity.steps) meta.push(`${activity.steps.toLocaleString()} steps`)
+  if (activity.flights) meta.push(`${activity.flights} flights`)
   if (activity.intensity) meta.push(activity.intensity.replace('_', ' '))
 
   return (

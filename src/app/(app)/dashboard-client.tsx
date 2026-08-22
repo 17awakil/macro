@@ -122,6 +122,7 @@ export function DashboardClient({
           : null
       if (pace) meta.push(pace)
       if (a.steps) meta.push(`${a.steps.toLocaleString()} steps`)
+      if (a.flights) meta.push(`${a.flights} flights`)
       if (a.intensity) meta.push(a.intensity.replace('_', ' '))
       if (a.note) meta.push(a.note)
       const metaStr = meta.length ? ` (${meta.join(', ')})` : ''

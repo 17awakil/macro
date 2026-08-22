@@ -35,15 +35,177 @@ export function calculateActivityCalories(
 }
 
 /**
- * Steps the sedentary (BMR × 1.2) baseline already accounts for. Only steps
- * ABOVE this count are credited as extra burn, so ordinary daily movement that
- * the baseline already assumes isn't counted twice. Tunable in one place.
+ * Steps the sedentary (BMR × 1.2) baseline already accounts for. Only movement
+ * ABOVE this is credited as extra burn, so ordinary daily pottering that the
+ * baseline already assumes isn't counted twice. Tunable in one place.
  */
 export const SEDENTARY_STEP_BASELINE = 3000
 
+/**
+ * Constants for the ambulation (walking / running / stairs) energy model.
+ *
+ * Why distance and not steps: a step is not a fixed amount of work. A 6 km run
+ * and a 6 km stroll cost wildly different amounts of energy, and the run gets
+ * there in FEWER steps because the stride is longer. Charging per step gets
+ * both cases wrong in opposite directions. Energy per kg per km, on the other
+ * hand, is close to constant within a gait and barely varies with pace — that
+ * makes it the right unit to bill in.
+ *
+ * These are NET values (the resting cost is already covered by the sedentary
+ * baseline in the calorie-target model, so it must not be added again here).
+ */
+export const AMBULATION_CONSTANTS = {
+  /** Net cost of walking, kcal per kg of body weight per km. */
+  WALK_KCAL_PER_KG_KM: 0.5,
+  /** Net cost of running, kcal per kg per km — roughly pace-independent. */
+  RUN_KCAL_PER_KG_KM: 0.93,
+  /**
+   * Net cost of climbing one "flight" (Apple counts a flight as ~3 m of rise),
+   * kcal per kg. Vertical work m·g·h at ~23% muscular efficiency. The
+   * horizontal part of stair-climbing is already in the step/distance figure,
+   * so this adds only the vertical increment.
+   */
+  FLIGHT_KCAL_PER_KG: 0.03,
+  /** Typical walking cadence — the stride at which we call movement "walking". */
+  WALK_STEPS_PER_KM: 1400,
+  /** Typical running cadence — longer stride, so fewer steps for the same km. */
+  RUN_STEPS_PER_KM: 900,
+} as const
+
+export interface AmbulationInputs {
+  /** Steps for the day as reported by the phone. */
+  steps?: number | null
+  /** Walking+running distance for the day, km. Omit and it's inferred from steps. */
+  distanceKm?: number | null
+  /** Flights of stairs climbed. */
+  flights?: number | null
+  weightKg: number
+  /**
+   * Distance already accounted for by a separately-logged workout (e.g. a run
+   * the user logged by hand). Deducted before costing, so one run isn't paid
+   * for twice — once as a workout and again inside the day's step total.
+   */
+  excludedDistanceKm?: number | null
+  /** Steps belonging to those same logged workouts. */
+  excludedSteps?: number | null
+}
+
+export interface AmbulationBreakdown {
+  /** Total credited burn, kcal. */
+  calories: number
+  /** Distance left after removing logged workouts and the sedentary baseline. */
+  activeDistanceKm: number
+  activeSteps: number
+  /** Measured cadence of the credited movement, or null when unknown. */
+  stepsPerKm: number | null
+  /** 0 = walking pace, 1 = running pace, in between = a mixed day. */
+  runBlend: number
+  /** Effective kcal per kg per km applied. */
+  kcalPerKgKm: number
+  distanceCalories: number
+  flightCalories: number
+  /** True when distance wasn't reported and was inferred from step count. */
+  distanceEstimated: boolean
+}
+
+function nonNegative(n: number | null | undefined): number {
+  const v = Number(n)
+  return Number.isFinite(v) && v > 0 ? v : 0
+}
+
+/**
+ * Estimate the day's ambulation burn from whatever the phone reported.
+ *
+ * Order matters: deduct separately-logged workouts first (that distance is
+ * already paid for elsewhere), then the sedentary baseline (which represents
+ * incidental walking, so it's removed at a WALKING stride — deducting it
+ * proportionally would wrongly eat into a run's long-stride distance).
+ */
+export function estimateAmbulationCalories(inputs: AmbulationInputs): AmbulationBreakdown {
+  const C = AMBULATION_CONSTANTS
+  const weightKg = nonNegative(inputs.weightKg)
+
+  const reportedSteps = nonNegative(inputs.steps)
+  const reportedDistance = nonNegative(inputs.distanceKm)
+  const flights = nonNegative(inputs.flights)
+
+  // 1. Remove movement already credited to a logged workout.
+  let steps = Math.max(0, reportedSteps - nonNegative(inputs.excludedSteps))
+  let distanceKm = Math.max(0, reportedDistance - nonNegative(inputs.excludedDistanceKm))
+
+  // 2. Fall back to a step-derived distance when the phone only sent steps
+  //    (older Shortcut, manual entry). Assumes a walking stride.
+  const distanceEstimated = reportedDistance === 0 && steps > 0
+  if (distanceEstimated) distanceKm = steps / C.WALK_STEPS_PER_KM
+
+  // 3. Remove the sedentary baseline, in walking currency.
+  const baselineSteps = Math.min(steps, SEDENTARY_STEP_BASELINE)
+  const baselineKm = baselineSteps / C.WALK_STEPS_PER_KM
+  steps = Math.max(0, steps - baselineSteps)
+  distanceKm = Math.max(0, distanceKm - baselineKm)
+
+  // 4. Read the gait off the stride length. Long stride (few steps per km) is
+  //    running; short stride is walking; a mixed day lands in between, and so
+  //    does its cost. With no step count we can't tell, so assume walking.
+  const stepsPerKm = distanceKm > 0 && steps > 0 ? steps / distanceKm : null
+  const runBlend =
+    stepsPerKm === null
+      ? 0
+      : Math.min(
+          1,
+          Math.max(0, (C.WALK_STEPS_PER_KM - stepsPerKm) / (C.WALK_STEPS_PER_KM - C.RUN_STEPS_PER_KM)),
+        )
+  const kcalPerKgKm = C.WALK_KCAL_PER_KG_KM + runBlend * (C.RUN_KCAL_PER_KG_KM - C.WALK_KCAL_PER_KG_KM)
+
+  const distanceCalories = distanceKm * kcalPerKgKm * weightKg
+  const flightCalories = flights * C.FLIGHT_KCAL_PER_KG * weightKg
+
+  return {
+    calories: Math.round(distanceCalories + flightCalories),
+    activeDistanceKm: Math.round(distanceKm * 100) / 100,
+    activeSteps: Math.round(steps),
+    stepsPerKm: stepsPerKm === null ? null : Math.round(stepsPerKm),
+    runBlend: Math.round(runBlend * 100) / 100,
+    kcalPerKgKm: Math.round(kcalPerKgKm * 1000) / 1000,
+    distanceCalories: Math.round(distanceCalories),
+    flightCalories: Math.round(flightCalories),
+    distanceEstimated,
+  }
+}
+
+/**
+ * Steps-only convenience wrapper. Kept for manual entry and the AI activity
+ * parser, where a step count is all we have. Prefer
+ * `estimateAmbulationCalories` anywhere distance or flights are available.
+ */
 export function calculateStepCalories(steps: number, weight_kg: number): number {
-  const activeSteps = Math.max(0, steps - SEDENTARY_STEP_BASELINE)
-  return Math.round(activeSteps * 0.04 * (weight_kg / 70))
+  return estimateAmbulationCalories({ steps, weightKg: weight_kg }).calories
+}
+
+/**
+ * How much of the day's walking/running is already covered by hand-logged
+ * workouts, so it can be deducted from the phone's whole-day totals.
+ *
+ * Only distance-bearing walk/run entries count: those are the ones whose
+ * kilometres also show up in the phone's distance figure. (A gym or soccer
+ * session also adds steps the phone counts, but without a distance there's
+ * nothing reliable to net out, so it is left alone.)
+ */
+export function loggedAmbulationOverlap(
+  logs: { activity_type: string; distance_km?: number | null }[],
+): { distanceKm: number; steps: number } {
+  const C = AMBULATION_CONSTANTS
+  let distanceKm = 0
+  let steps = 0
+  for (const log of logs) {
+    if (log.activity_type === 'steps') continue
+    const d = Number(log.distance_km)
+    if (!Number.isFinite(d) || d <= 0) continue
+    if (!supportsPace(log.activity_type)) continue
+    distanceKm += d
+    steps += d * (log.activity_type.startsWith('running') ? C.RUN_STEPS_PER_KM : C.WALK_STEPS_PER_KM)
+  }
+  return { distanceKm, steps: Math.round(steps) }
 }
 
 // Activity types where distance + time gives a better, pace-aware estimate.

@@ -21,7 +21,7 @@ import {
   MET_VALUES,
   ACTIVITY_LABELS,
   calculateActivityCalories,
-  calculateStepCalories,
+  estimateAmbulationCalories,
   calculatePaceCalories,
   formatPace,
   supportsPace,
@@ -53,6 +53,7 @@ interface Form {
   duration_min: string
   distance_km: string
   steps: string
+  flights: string
   intensity: string
   calories_burned: string
   note: string
@@ -63,6 +64,7 @@ const EMPTY: Form = {
   duration_min: '60',
   distance_km: '',
   steps: '',
+  flights: '',
   intensity: 'high',
   calories_burned: '',
   note: '',
@@ -105,8 +107,15 @@ export function ActivityLogSheet({
   function autoCalc(f: Form): number {
     if (!weightKg) return 0
     if (f.activity_type === 'steps') {
-      const s = parseInt(f.steps, 10)
-      return isNaN(s) ? 0 : calculateStepCalories(s, weightKg)
+      // Distance and flights are what actually set the cost; steps alone can't
+      // tell a run from a walk. Both are optional — without distance this falls
+      // back to costing the day as walking.
+      return estimateAmbulationCalories({
+        steps: parseInt(f.steps, 10),
+        distanceKm: parseFloat(f.distance_km),
+        flights: parseInt(f.flights, 10),
+        weightKg,
+      }).calories
     }
     if (f.activity_type === 'custom') return 0
     const dur = parseFloat(f.duration_min)
@@ -131,6 +140,7 @@ export function ActivityLogSheet({
         duration_min: editActivity.duration_min?.toString() ?? '',
         distance_km: editActivity.distance_km?.toString() ?? '',
         steps: editActivity.steps?.toString() ?? '',
+        flights: editActivity.flights?.toString() ?? '',
         intensity: editActivity.intensity ?? 'moderate',
         calories_burned: String(Math.round(Number(editActivity.calories_burned))),
         note: editActivity.note ?? '',
@@ -144,6 +154,7 @@ export function ActivityLogSheet({
         duration_min: preset.default_duration_min?.toString() ?? '60',
         distance_km: '',
         steps: '',
+        flights: '',
         intensity: preset.default_intensity ?? 'moderate',
         calories_burned: '',
         note: '',
@@ -239,6 +250,18 @@ export function ActivityLogSheet({
     setForm((prev) => ({ ...prev, calories_burned: value }))
   }
 
+  // Same computation autoCalc runs, kept around so the hint can explain how the
+  // day was costed rather than just showing a number.
+  const ambulation =
+    isSteps && weightKg
+      ? estimateAmbulationCalories({
+          steps: parseInt(form.steps, 10),
+          distanceKm: parseFloat(form.distance_km),
+          flights: parseInt(form.flights, 10),
+          weightKg,
+        })
+      : null
+
   const calories = Math.round(parseFloat(form.calories_burned) || 0)
   const canSave = calories > 0
   const pace = isPace
@@ -251,8 +274,9 @@ export function ActivityLogSheet({
     const payload = {
       activity_type: form.activity_type,
       duration_min: !isSteps && !isCustom && form.duration_min ? parseInt(form.duration_min) : null,
-      distance_km: isPace && form.distance_km ? parseFloat(form.distance_km) : null,
+      distance_km: (isPace || isSteps) && form.distance_km ? parseFloat(form.distance_km) : null,
       steps: isSteps && form.steps ? parseInt(form.steps) : null,
+      flights: isSteps && form.flights ? parseInt(form.flights) : null,
       calories_burned: calories,
       intensity: (!isSteps && form.intensity) ? (form.intensity as 'low' | 'moderate' | 'high' | 'very_high') : null,
       note: form.note.trim() || null,
@@ -521,20 +545,71 @@ export function ActivityLogSheet({
 
       {/* Steps input */}
       {isSteps ? (
-        <div className="space-y-2">
-          <Label htmlFor="act-steps">Steps</Label>
-          <Input
-            id="act-steps"
-            type="number"
-            inputMode="numeric"
-            min="0"
-            step="100"
-            placeholder="e.g. 10000"
-            value={form.steps}
-            onChange={(e) => set('steps', e.target.value)}
-          />
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="act-steps">Steps</Label>
+            <Input
+              id="act-steps"
+              type="number"
+              inputMode="numeric"
+              min="0"
+              step="100"
+              placeholder="e.g. 10000"
+              value={form.steps}
+              onChange={(e) => set('steps', e.target.value)}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="act-steps-distance">
+                Distance (km) <span className="text-muted-foreground font-normal">(optional)</span>
+              </Label>
+              <Input
+                id="act-steps-distance"
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="0.1"
+                placeholder="e.g. 8.4"
+                value={form.distance_km}
+                onChange={(e) => set('distance_km', e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="act-flights">
+                Flights <span className="text-muted-foreground font-normal">(optional)</span>
+              </Label>
+              <Input
+                id="act-flights"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                step="1"
+                placeholder="e.g. 12"
+                value={form.flights}
+                onChange={(e) => set('flights', e.target.value)}
+              />
+            </div>
+          </div>
           <p className="text-xs text-muted-foreground">
-            Only steps above 3,000 count toward burn
+            {ambulation && ambulation.activeDistanceKm > 0 ? (
+              <>
+                {ambulation.activeDistanceKm} km credited
+                {ambulation.stepsPerKm
+                  ? ` at ${ambulation.stepsPerKm} steps/km — costed as ${
+                      ambulation.runBlend > 0.66
+                        ? 'running'
+                        : ambulation.runBlend > 0.33
+                          ? 'a run/walk mix'
+                          : 'walking'
+                    }`
+                  : ''}
+                {ambulation.flightCalories > 0 ? `, +${ambulation.flightCalories} kcal of stairs` : ''}
+                {ambulation.distanceEstimated ? '. Add distance for a sharper estimate.' : '.'}
+              </>
+            ) : (
+              'The first 3,000 steps are already in your baseline. Distance separates a run from a walk.'
+            )}
           </p>
         </div>
       ) : !isCustom ? (

@@ -134,6 +134,7 @@ export async function buildCoachContext(
       if (a.duration_min) meta.push(`${a.duration_min} min`)
       if (a.distance_km) meta.push(`${a.distance_km} km`)
       if (a.steps) meta.push(`${a.steps.toLocaleString()} steps`)
+      if (a.flights) meta.push(`${a.flights} flights`)
       L.push(
         `- ${label}${meta.length ? ` (${meta.join(', ')})` : ''} — ${Math.round(Number(a.calories_burned))} kcal`,
       )

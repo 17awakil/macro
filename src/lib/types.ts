@@ -73,6 +73,8 @@ export interface ActivityLog {
   duration_min: number | null
   distance_km: number | null
   steps: number | null
+  /** Flights of stairs climbed (~3 m of rise each), from phone sync. */
+  flights: number | null
   calories_burned: number
   intensity: Intensity | null
   note: string | null
