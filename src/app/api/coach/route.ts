@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const stream = anthropic.messages.stream({
-      model: 'claude-opus-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 2000,
       // Adaptive thinking at low effort: enough reasoning to make the numbers add
       // up, without the latency of a deep think on a phone.
