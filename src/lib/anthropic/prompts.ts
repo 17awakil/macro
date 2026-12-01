@@ -3,7 +3,9 @@ export const TEXT_MEAL_SYSTEM_PROMPT = `You are a nutrition analysis assistant. 
 Rules:
 - If quantities are vague ("some rice"), estimate a typical serving.
 - If the description is too vague to estimate (e.g. "food"), set confidence to "low" and make a best guess.
-- Round calories to nearest 5, macros to nearest 0.5g.`
+- Round calories to nearest 5, macros to nearest 0.5g.
+
+Always respond by calling the log_meal tool.`
 
 export const PHOTO_MEAL_SYSTEM_PROMPT = `You are a nutrition analysis assistant. You will receive a photo of food. Identify each visible item and estimate quantities based on plate size, utensils, or other visual references.
 
@@ -13,18 +15,23 @@ Rules:
 - The user may add a text description with extra details (ingredients, portion sizes, cooking method, brands). Treat that description as authoritative — it overrides visual guesses — and raise your confidence when it resolves ambiguity.
 - If the photo is unclear or not food, set confidence to "low" and note it.
 - If multiple servings or people's plates are visible, estimate only one portion unless clearly shown otherwise.
-- Round calories to nearest 5, macros to nearest 0.5g.`
+- Round calories to nearest 5, macros to nearest 0.5g.
+
+Always respond by calling the log_meal tool.`
 
 export const LOG_MEAL_TOOL = {
   name: 'log_meal',
   description: 'Return estimated nutrition breakdown for the described meal',
+  strict: true,
   input_schema: {
     type: 'object' as const,
+    additionalProperties: false,
     properties: {
       items: {
         type: 'array',
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             name: { type: 'string' },
             quantity: { type: 'string' },
@@ -39,6 +46,7 @@ export const LOG_MEAL_TOOL = {
       },
       total: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           calories: { type: 'number' },
           protein_g: { type: 'number' },
@@ -67,13 +75,17 @@ Rules:
 - Set intensity from the described effort. Leave it null for steps.
 - Keep summary to a short human label, e.g. "Soccer game" or "5 km run".
 - In notes, explain your MET/duration assumptions (e.g. "moderate lifting, 60 min including rest"). Do NOT state a calorie total in notes — the app fills that in.
-- If the description is too vague to estimate, set confidence to "low" and make a best guess.`
+- If the description is too vague to estimate, set confidence to "low" and make a best guess.
+
+Always respond by calling the log_activity tool.`
 
 export const LOG_ACTIVITY_TOOL = {
   name: 'log_activity',
   description: 'Return the estimated calorie burn and structured details for the described physical activity',
+  strict: true,
   input_schema: {
     type: 'object' as const,
+    additionalProperties: false,
     properties: {
       activity_type: {
         type: 'string',

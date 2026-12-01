@@ -66,11 +66,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const message = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1024,
+      model: 'claude-sonnet-5-5',
+      max_tokens: 4096,
+      output_config: { effort: 'low' },
       system: TEXT_ACTIVITY_SYSTEM_PROMPT,
       tools: [LOG_ACTIVITY_TOOL],
-      tool_choice: { type: 'tool', name: 'log_activity' },
+      tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content: `${weightLine}\n\nActivity: ${description}` }],
     })
 

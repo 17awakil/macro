@@ -75,11 +75,12 @@ export async function POST(req: NextRequest) {
     const base64 = buffer.toString('base64')
 
     const message = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1024,
+      model: 'claude-sonnet-5-5',
+      max_tokens: 4096,
+      output_config: { effort: 'low' },
       system: PHOTO_MEAL_SYSTEM_PROMPT,
       tools: [LOG_MEAL_TOOL],
-      tool_choice: { type: 'tool', name: 'log_meal' },
+      tool_choice: { type: 'auto' },
       messages: [
         {
           role: 'user',
